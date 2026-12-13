@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,9 +21,9 @@ import (
 
 const (
 	DefaultAppName        = "SimklExpoGter"
-	OAuthOOBRedirectURI   = "urn:ietf:wg:oauth:2.0:oob"
 	defaultFilenamePrefix = "simkl-export"
 	defaultTaskName       = "SimklExpoGterRecurringBackup"
+	tokenRefreshSkew      = 10 * time.Minute
 )
 
 var typeAliases = map[string]string{
@@ -58,7 +57,6 @@ type telegramUploader interface {
 
 type SaveSettingsInput struct {
 	ClientID                   string
-	ClientSecret               string
 	ExportDirectory            string
 	BackupStorage              string
 	GoogleDriveClientID        string
@@ -69,7 +67,6 @@ type SaveSettingsInput struct {
 	TelegramThreadID           string
 	TelegramCaption            string
 	SetClientID                bool
-	SetClientSecret            bool
 	SetExportDirectory         bool
 	SetBackupStorage           bool
 	SetGoogleDriveClientID     bool
@@ -89,7 +86,6 @@ type SaveSettingsResult struct {
 type ConfigSummary struct {
 	ConfigPath                 string `json:"configPath"`
 	ClientID                   string `json:"clientId"`
-	HasClientSecret            bool   `json:"hasClientSecret"`
 	HasAccessToken             bool   `json:"hasAccessToken"`
 	ExportDirectory            string `json:"exportDirectory"`
 	SuggestedExportDirectory   string `json:"suggestedExportDirectory"`
@@ -107,10 +103,11 @@ type ConfigSummary struct {
 }
 
 type AuthSummary struct {
-	ClientIDConfigured     bool `json:"clientIdConfigured"`
-	ClientSecretConfigured bool `json:"clientSecretConfigured"`
-	AccessTokenConfigured  bool `json:"accessTokenConfigured"`
-	ReadyForHeadlessRun    bool `json:"readyForHeadlessRun"`
+	ClientIDConfigured     bool   `json:"clientIdConfigured"`
+	AccessTokenConfigured  bool   `json:"accessTokenConfigured"`
+	RefreshTokenConfigured bool   `json:"refreshTokenConfigured"`
+	AuthVersion            string `json:"authVersion"`
+	ReadyForHeadlessRun    bool   `json:"readyForHeadlessRun"`
 }
 
 type ScheduleSettingsInput struct {
@@ -289,16 +286,9 @@ func (s *Service) SaveSettings(input SaveSettingsInput) (SaveSettingsResult, err
 		clientID := strings.TrimSpace(input.ClientID)
 		clientIDChanged = clientID != settings.ClientID
 		if clientIDChanged {
-			settings.AccessToken = ""
+			clearSimklToken(&settings)
 		}
 		settings.ClientID = clientID
-	}
-
-	if input.SetClientSecret {
-		clientSecret := strings.TrimSpace(input.ClientSecret)
-		if clientSecret != "" {
-			settings.ClientSecret = clientSecret
-		}
 	}
 
 	if input.SetExportDirectory {
@@ -364,18 +354,25 @@ func (s *Service) SaveSettings(input SaveSettingsInput) (SaveSettingsResult, err
 	}, nil
 }
 
-func (s *Service) SaveAccessToken(token string) (config.Settings, error) {
+func (s *Service) SaveAccessToken(accessToken, refreshToken, scope string, expiresIn int) (config.Settings, error) {
 	settings, err := s.store.Load()
 	if err != nil {
 		return config.Settings{}, err
 	}
 
-	token = strings.TrimSpace(token)
-	if token == "" {
+	accessToken = strings.TrimSpace(accessToken)
+	if accessToken == "" {
 		return config.Settings{}, errors.New("no access token returned by Simkl")
 	}
+	if expiresIn <= 0 {
+		expiresIn = 7 * 24 * 60 * 60
+	}
 
-	settings.AccessToken = token
+	settings.AccessToken = accessToken
+	settings.RefreshToken = strings.TrimSpace(refreshToken)
+	settings.TokenScope = strings.TrimSpace(scope)
+	settings.TokenExpiry = time.Now().UTC().Add(time.Duration(expiresIn) * time.Second)
+
 	if err := s.store.Save(settings); err != nil {
 		return config.Settings{}, err
 	}
@@ -389,12 +386,30 @@ func (s *Service) ClearAccessToken() (config.Settings, error) {
 		return config.Settings{}, err
 	}
 
-	settings.AccessToken = ""
+	revokeToken := firstNonEmpty(strings.TrimSpace(settings.RefreshToken), strings.TrimSpace(settings.AccessToken))
+	if revokeToken != "" {
+		// Best effort: revoking either half kills the whole grant, the
+		// endpoint always returns 200, and a failure must not keep the user
+		// signed in locally.
+		_ = s.client.RevokeToken(context.Background(), settings.ClientID, revokeToken)
+	}
+
+	clearSimklToken(&settings)
 	if err := s.store.Save(settings); err != nil {
 		return config.Settings{}, err
 	}
 
 	return settings, nil
+}
+
+func clearSimklToken(settings *config.Settings) {
+	if settings == nil {
+		return
+	}
+	settings.AccessToken = ""
+	settings.RefreshToken = ""
+	settings.TokenExpiry = time.Time{}
+	settings.TokenScope = ""
 }
 
 func (s *Service) SaveGoogleDriveToken(token config.OAuthToken) (config.Settings, error) {
@@ -433,75 +448,32 @@ func (s *Service) RequestDeviceCode() (simkl.DeviceCodeResponse, error) {
 	if err != nil {
 		return simkl.DeviceCodeResponse{}, err
 	}
-	if strings.TrimSpace(settings.ClientID) == "" {
-		return simkl.DeviceCodeResponse{}, newPrerequisiteError("enter your Simkl client ID first")
+	if err := ensureSimklClientID(settings); err != nil {
+		return simkl.DeviceCodeResponse{}, err
 	}
 
-	return s.client.RequestDeviceCode(context.Background(), settings.ClientID, "")
+	return s.client.RequestDeviceCode(context.Background(), settings.ClientID, simkl.DefaultScope)
 }
 
-func (s *Service) PollDeviceCode(userCode string) (simkl.DeviceCodeStatusResponse, error) {
+// PollDeviceCode exchanges the AUTH V2 device code for tokens. The parameter is
+// the device_code, not the human-readable user_code.
+func (s *Service) PollDeviceCode(deviceCode string) (simkl.DeviceCodeStatusResponse, error) {
 	settings, err := s.store.Load()
 	if err != nil {
 		return simkl.DeviceCodeStatusResponse{}, err
 	}
-	if strings.TrimSpace(settings.ClientID) == "" {
-		return simkl.DeviceCodeStatusResponse{}, newPrerequisiteError("missing Simkl client ID")
+	if err := ensureSimklClientID(settings); err != nil {
+		return simkl.DeviceCodeStatusResponse{}, err
 	}
 
-	return s.client.PollDeviceCode(context.Background(), settings.ClientID, userCode)
+	return s.client.PollDeviceCode(context.Background(), settings.ClientID, deviceCode)
 }
 
-func (s *Service) OAuthRedirectURI() string {
-	return OAuthOOBRedirectURI
-}
-
-func (s *Service) StandardAuthURL() (string, error) {
-	settings, err := s.store.Load()
-	if err != nil {
-		return "", err
+func ensureSimklClientID(settings config.Settings) error {
+	if simkl.ResolveClientID(settings.ClientID) != "" {
+		return nil
 	}
-	if strings.TrimSpace(settings.ClientID) == "" {
-		return "", newPrerequisiteError("enter your Simkl client ID first")
-	}
-
-	v := url.Values{}
-	v.Set("response_type", "code")
-	v.Set("client_id", settings.ClientID)
-	v.Set("redirect_uri", OAuthOOBRedirectURI)
-
-	return "https://simkl.com/oauth/authorize?" + v.Encode(), nil
-}
-
-func (s *Service) ExchangeOAuthCode(code string) (config.Settings, error) {
-	code = strings.TrimSpace(code)
-	if code == "" {
-		return config.Settings{}, newUsageError("paste the authorization code from the Simkl page first")
-	}
-
-	settings, err := s.store.Load()
-	if err != nil {
-		return config.Settings{}, err
-	}
-	if strings.TrimSpace(settings.ClientID) == "" {
-		return config.Settings{}, newPrerequisiteError("enter your Simkl client ID first")
-	}
-	if strings.TrimSpace(settings.ClientSecret) == "" {
-		return config.Settings{}, newPrerequisiteError("enter your Simkl client secret first")
-	}
-
-	resp, err := s.client.ExchangeCode(
-		context.Background(),
-		settings.ClientID,
-		settings.ClientSecret,
-		code,
-		OAuthOOBRedirectURI,
-	)
-	if err != nil {
-		return config.Settings{}, err
-	}
-
-	return s.SaveAccessToken(resp.AccessToken)
+	return newPrerequisiteError("enter your Simkl AUTH V2 client ID first")
 }
 
 func (s *Service) GoogleDriveAuthURL(redirectURI, state, verifier string) (string, error) {
@@ -583,8 +555,7 @@ func (s *Service) ConfigSummary() (ConfigSummary, error) {
 	return ConfigSummary{
 		ConfigPath:                 s.store.Path(),
 		ClientID:                   settings.ClientID,
-		HasClientSecret:            strings.TrimSpace(settings.ClientSecret) != "",
-		HasAccessToken:             strings.TrimSpace(settings.AccessToken) != "",
+		HasAccessToken:             IsSimklAuthorized(settings),
 		ExportDirectory:            settings.ExportDirectory,
 		SuggestedExportDirectory:   DefaultExportDirectory(),
 		BackupStorage:              backupStorageOrDefault(settings.Backup.StorageKind),
@@ -608,11 +579,12 @@ func (s *Service) AuthSummary() (AuthSummary, error) {
 	}
 
 	summary := AuthSummary{
-		ClientIDConfigured:     strings.TrimSpace(settings.ClientID) != "",
-		ClientSecretConfigured: strings.TrimSpace(settings.ClientSecret) != "",
+		ClientIDConfigured:     simkl.ResolveClientID(settings.ClientID) != "",
 		AccessTokenConfigured:  strings.TrimSpace(settings.AccessToken) != "",
+		RefreshTokenConfigured: strings.TrimSpace(settings.RefreshToken) != "",
+		AuthVersion:            simklAuthVersion(settings),
 	}
-	summary.ReadyForHeadlessRun = summary.ClientIDConfigured && summary.AccessTokenConfigured
+	summary.ReadyForHeadlessRun = summary.ClientIDConfigured && summary.AuthVersion == "v2"
 
 	return summary, nil
 }
@@ -645,11 +617,11 @@ func (s *Service) SaveSchedule(input ScheduleSettingsInput) (config.Settings, Sc
 		if s.scheduler == nil || !s.scheduler.Supported() {
 			return config.Settings{}, ScheduleState{}, errors.New("recurring scheduling is not supported on this platform")
 		}
-		if strings.TrimSpace(settings.ClientID) == "" {
-			return config.Settings{}, ScheduleState{}, newPrerequisiteError("save your Simkl client ID before enabling recurring backups")
+		if err := ensureSimklClientID(settings); err != nil {
+			return config.Settings{}, ScheduleState{}, err
 		}
-		if strings.TrimSpace(settings.AccessToken) == "" {
-			return config.Settings{}, ScheduleState{}, newPrerequisiteError("authorize the app with Simkl before enabling recurring backups")
+		if simklAuthVersion(settings) != "v2" {
+			return config.Settings{}, ScheduleState{}, newPrerequisiteError("reconnect Simkl with Auth V2 before enabling recurring backups")
 		}
 		if !isStableExecutablePath(s.executablePath) {
 			return config.Settings{}, ScheduleState{}, errors.New("scheduled backups can only be configured from a built desktop executable")
@@ -739,16 +711,213 @@ func (s *Service) RunScheduledExport(request exporter.Request, maxBackupAgeOverr
 	}, nil
 }
 
+// IsSimklAuthorized reports whether the saved credentials can be used by the
+// AUTH V2 client. Legacy V1 tokens must be replaced with `auth login`.
+func IsSimklAuthorized(settings config.Settings) bool {
+	return simklAuthVersion(settings) == "v2"
+}
+
+func simklAuthVersion(settings config.Settings) string {
+	if strings.HasPrefix(strings.TrimSpace(settings.AccessToken), "simkl_at_") ||
+		strings.TrimSpace(settings.RefreshToken) != "" {
+		return "v2"
+	}
+	if strings.TrimSpace(settings.AccessToken) != "" {
+		return "v1"
+	}
+	return ""
+}
+
+func accessTokenFresh(settings config.Settings) bool {
+	if strings.TrimSpace(settings.AccessToken) == "" {
+		return false
+	}
+	if settings.TokenExpiry.IsZero() {
+		// Older settings files and freshly migrated credentials have no
+		// stored expiry. Let the request decide; a 401 triggers a refresh.
+		return true
+	}
+	return time.Now().UTC().Before(settings.TokenExpiry.Add(-tokenRefreshSkew))
+}
+
+// ensureFreshToken refreshes the AUTH V2 access token when it is close to
+// expiry. A file lock serialises refreshes across the GUI, CLI and the
+// scheduled runner, because Simkl invalidates the previous access token on
+// every refresh.
+func (s *Service) ensureFreshToken(settings config.Settings) (config.Settings, error) {
+	if accessTokenFresh(settings) {
+		return settings, nil
+	}
+
+	unlock, err := config.AcquireFileLock(s.store.Path()+".lock", 30*time.Second)
+	if err != nil {
+		return settings, err
+	}
+	defer unlock()
+
+	latest, err := s.store.Load()
+	if err != nil {
+		return settings, err
+	}
+	if accessTokenFresh(latest) {
+		return latest, nil
+	}
+	if strings.TrimSpace(latest.RefreshToken) == "" {
+		if strings.TrimSpace(latest.AccessToken) != "" {
+			return latest, nil
+		}
+		return latest, newPrerequisiteError("authorize the app with Simkl first")
+	}
+
+	return s.doRefresh(latest)
+}
+
+// forceRefresh handles a 401. It re-reads the settings first so that a refresh
+// already performed by another process is reused instead of being repeated.
+func (s *Service) forceRefresh(settings config.Settings, deadToken string) (config.Settings, error) {
+	unlock, err := config.AcquireFileLock(s.store.Path()+".lock", 30*time.Second)
+	if err != nil {
+		return settings, err
+	}
+	defer unlock()
+
+	latest, err := s.store.Load()
+	if err != nil {
+		return settings, err
+	}
+	if latest.AccessToken != "" && latest.AccessToken != deadToken && accessTokenFresh(latest) {
+		return latest, nil
+	}
+	if strings.TrimSpace(latest.RefreshToken) == "" {
+		return latest, newPrerequisiteError("Simkl authorization expired. Run `SimklExpoGter auth login` to reconnect.")
+	}
+
+	return s.doRefresh(latest)
+}
+
+func (s *Service) doRefresh(settings config.Settings) (config.Settings, error) {
+	token, err := s.client.RefreshAccessToken(context.Background(), settings.ClientID, settings.RefreshToken)
+	if err != nil {
+		return settings, fmt.Errorf("refresh Simkl access token: %w", err)
+	}
+
+	expiresIn := token.ExpiresIn
+	if expiresIn <= 0 {
+		expiresIn = 7 * 24 * 60 * 60
+	}
+	settings.AccessToken = token.AccessToken
+	if strings.TrimSpace(token.RefreshToken) != "" {
+		settings.RefreshToken = token.RefreshToken
+	}
+	settings.TokenScope = token.Scope
+	settings.TokenExpiry = time.Now().UTC().Add(time.Duration(expiresIn) * time.Second)
+
+	if err := s.store.Save(settings); err != nil {
+		return settings, err
+	}
+	return settings, nil
+}
+
+func (s *Service) withAccessToken(settings *config.Settings, fn func(token string) error) error {
+	fresh, err := s.ensureFreshToken(*settings)
+	if err != nil {
+		return err
+	}
+	*settings = fresh
+
+	err = fn(fresh.AccessToken)
+	if err == nil || !simkl.IsUnauthorized(err) {
+		return err
+	}
+	if strings.TrimSpace(fresh.RefreshToken) == "" {
+		return err
+	}
+
+	refreshed, refreshErr := s.forceRefresh(fresh, fresh.AccessToken)
+	if refreshErr != nil {
+		return err
+	}
+	*settings = refreshed
+	return fn(refreshed.AccessToken)
+}
+
+func (s *Service) fetchActivities(settings *config.Settings) (map[string]any, error) {
+	var activities map[string]any
+	err := s.withAccessToken(settings, func(token string) error {
+		var fetchErr error
+		activities, fetchErr = s.client.FetchActivities(context.Background(), settings.ClientID, token)
+		return fetchErr
+	})
+	return activities, err
+}
+
+// fetchInto fetches one request, splitting oversized calls the way the Simkl
+// docs require: type first, then status, and finally the lighter
+// include_all_episodes=original mode when the episode cap is hit.
+func (s *Service) fetchInto(settings *config.Settings, request simkl.FetchRequest, payload map[string][]map[string]any, seen map[string]map[any]struct{}, depth int) error {
+	var response map[string]any
+	err := s.withAccessToken(settings, func(token string) error {
+		var fetchErr error
+		response, fetchErr = s.client.FetchAllItems(context.Background(), settings.ClientID, token, request)
+		return fetchErr
+	})
+	if err == nil {
+		return mergePayload(payload, seen, response)
+	}
+	if !simkl.IsMaxItems(err) || depth >= 3 {
+		return err
+	}
+
+	if simkl.IsEpisodesMaxItems(err) && request.IncludeAllEpisodes != "original" {
+		lighter := request
+		lighter.IncludeAllEpisodes = "original"
+		if retryErr := s.fetchInto(settings, lighter, payload, seen, depth+1); retryErr == nil {
+			return nil
+		}
+	}
+
+	if strings.TrimSpace(request.Type) == "" {
+		for _, mediaType := range simkl.AllowedTypes {
+			split := request
+			split.Type = mediaType
+			if splitErr := s.fetchInto(settings, split, payload, seen, depth+1); splitErr != nil {
+				return splitErr
+			}
+		}
+		return nil
+	}
+
+	if strings.TrimSpace(request.Status) == "" {
+		for _, status := range statusesForType(request.Type) {
+			split := request
+			split.Status = status
+			if splitErr := s.fetchInto(settings, split, payload, seen, depth+1); splitErr != nil {
+				return splitErr
+			}
+		}
+		return nil
+	}
+
+	return err
+}
+
+func statusesForType(mediaType string) []string {
+	if mediaType == "movies" {
+		return []string{"plantowatch", "completed", "dropped"}
+	}
+	return append([]string(nil), simkl.AllowedStatuses...)
+}
+
 func (s *Service) RunExport(request exporter.Request) (exporter.Result, error) {
 	settings, err := s.store.Load()
 	if err != nil {
 		return exporter.Result{}, err
 	}
-	if strings.TrimSpace(settings.ClientID) == "" {
-		return exporter.Result{}, newPrerequisiteError("enter your Simkl client ID first")
+	if err := ensureSimklClientID(settings); err != nil {
+		return exporter.Result{}, err
 	}
-	if strings.TrimSpace(settings.AccessToken) == "" {
-		return exporter.Result{}, newPrerequisiteError("authorize the app with Simkl first")
+	if simklAuthVersion(settings) != "v2" {
+		return exporter.Result{}, newPrerequisiteError("Simkl Auth V2 is required. Run `SimklExpoGter auth login` and reconnect your account.")
 	}
 
 	useGoogleDrive := shouldUseGoogleDriveOutput(settings, request.ExportDirectory)
@@ -766,6 +935,14 @@ func (s *Service) RunExport(request exporter.Request) (exporter.Result, error) {
 		return exporter.Result{}, err
 	}
 
+	// Backup completeness: episode rows exist only with extended=full, and
+	// completed/dropped items need include_all_episodes. Episode runtime and
+	// TVDB IDs are cheap to request alongside them.
+	if request.Extended == "full" || request.Extended == "full_anime_seasons" {
+		request.EpisodeRuntime = true
+		request.EpisodeTvdbID = true
+	}
+
 	if useRemoteStorage {
 		request.ExportDirectory, err = os.MkdirTemp("", "simklexpogter-backup-*")
 		if err != nil {
@@ -779,7 +956,7 @@ func (s *Service) RunExport(request exporter.Request) (exporter.Result, error) {
 	var currentAll string
 
 	if request.UseActivityCheck {
-		activities, err = s.client.FetchActivities(context.Background(), settings.ClientID, settings.AccessToken)
+		activities, err = s.fetchActivities(&settings)
 		if err != nil {
 			return exporter.Result{}, err
 		}
@@ -807,11 +984,7 @@ func (s *Service) RunExport(request exporter.Request) (exporter.Result, error) {
 	}
 
 	for _, itemRequest := range plan {
-		response, err := s.client.FetchAllItems(context.Background(), settings.ClientID, settings.AccessToken, itemRequest)
-		if err != nil {
-			return exporter.Result{}, err
-		}
-		if err := mergePayload(payload, seen, response); err != nil {
+		if err := s.fetchInto(&settings, itemRequest, payload, seen, 0); err != nil {
 			return exporter.Result{}, err
 		}
 	}
@@ -924,6 +1097,10 @@ func normalizeRequest(request exporter.Request, settings config.Settings, useSav
 	if err != nil {
 		return exporter.Request{}, err
 	}
+	request.IncludeAllEpisodes, err = normalizeEnum(request.IncludeAllEpisodes, []string{"yes", "original"}, "yes")
+	if err != nil {
+		return exporter.Request{}, err
+	}
 	request.OutputFormat, err = normalizeEnum(request.OutputFormat, exporter.AllowedOutputFormats(), exporter.FormatCSV)
 	if err != nil {
 		return exporter.Request{}, err
@@ -961,6 +1138,10 @@ func buildFetchPlan(request exporter.Request) []simkl.FetchRequest {
 		EpisodeWatchedAt:     request.EpisodeWatchedAt,
 		IncludeMemos:         request.IncludeMemos,
 		IncludeNextWatchInfo: request.IncludeNextWatchInfo,
+		IncludeAllEpisodes:   request.IncludeAllEpisodes,
+		EpisodeRuntime:       request.EpisodeRuntime,
+		EpisodeTvdbID:        request.EpisodeTvdbID,
+		AllowRewatch:         request.AllowRewatch,
 	}
 
 	if len(request.Statuses) == 0 {
@@ -1014,10 +1195,16 @@ func mergePayload(target map[string][]map[string]any, seen map[string]map[any]st
 			}
 
 			if id := getSimklID(item, mediaType); id != nil {
-				if _, alreadySeen := seen[mediaType][id]; alreadySeen {
+				key := any(id)
+				// allow_rewatch=yes returns one extra row per rewatch
+				// session with the same Simkl ID. Keep those rows distinct.
+				if rewatchID, ok := item["rewatch_id"]; ok && rewatchID != nil {
+					key = fmt.Sprintf("%v/rewatch/%v", id, rewatchID)
+				}
+				if _, alreadySeen := seen[mediaType][key]; alreadySeen {
 					continue
 				}
-				seen[mediaType][id] = struct{}{}
+				seen[mediaType][key] = struct{}{}
 			}
 
 			target[mediaType] = append(target[mediaType], item)

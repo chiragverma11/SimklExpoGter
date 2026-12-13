@@ -42,6 +42,11 @@ func TestEpisodeRowsCompactIncludesEpisodeMetadata(t *testing.T) {
 						map[string]any{
 							"number":     5.0,
 							"watched_at": "2026-04-06T12:00:00Z",
+							"title":      "Episode Five",
+							"runtime":    42.0,
+							"ids": map[string]any{
+								"tvdb_id": 9988.0,
+							},
 							"tvdb": map[string]any{
 								"season":  7.0,
 								"episode": 8.0,
@@ -67,5 +72,37 @@ func TestEpisodeRowsCompactIncludesEpisodeMetadata(t *testing.T) {
 	}
 	if row["tvdb.season"] != "7" || row["tvdb.episode"] != "8" {
 		t.Fatalf("unexpected tvdb mapping: %+v", row)
+	}
+	if row["episode_title"] != "Episode Five" || row["runtime"] != "42" || row["ids.tvdb_id"] != "9988" {
+		t.Fatalf("unexpected episode metadata: %+v", row)
+	}
+}
+
+func TestCompactItemRowIncludesNextWatchInfo(t *testing.T) {
+	item := map[string]any{
+		"status": "watching",
+		"show": map[string]any{
+			"title": "Series",
+			"ids": map[string]any{
+				"simkl": 42.0,
+			},
+		},
+		"next_to_watch_info": map[string]any{
+			"title":   "Next Episode",
+			"season":  2.0,
+			"episode": 6.0,
+			"date":    "2026-04-07T00:00:00Z",
+		},
+	}
+
+	row := compactItemRow(item, "shows")
+	if row["next_to_watch_info.title"] != "Next Episode" {
+		t.Fatalf("unexpected next-watch title: %+v", row)
+	}
+	if row["next_to_watch_info.season"] != "2" || row["next_to_watch_info.episode"] != "6" {
+		t.Fatalf("unexpected next-watch episode: %+v", row)
+	}
+	if row["next_to_watch_info.date"] != "2026-04-07T00:00:00Z" {
+		t.Fatalf("unexpected next-watch date: %+v", row)
 	}
 }

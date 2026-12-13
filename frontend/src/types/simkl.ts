@@ -18,7 +18,6 @@ export type BackupStorageKind = "local" | "gdrive" | "telegram";
 
 export interface AppSettings {
   clientId: string;
-  hasClientSecret: boolean;
   exportDirectory: string;
   suggestedExportDirectory: string;
   hasAccessToken: boolean;
@@ -104,6 +103,10 @@ export interface ExportRequest {
   episodeWatchedAt: boolean;
   includeMemos: boolean;
   includeNextWatchInfo: boolean;
+  includeAllEpisodes?: "yes" | "original";
+  episodeRuntime?: boolean;
+  episodeTvdbId?: boolean;
+  allowRewatch?: boolean;
   outputFormat: OutputFormat;
   fieldMode: FieldMode;
   grouping: Grouping;
@@ -137,7 +140,6 @@ export interface ExportResult {
 
 export interface SaveSettingsInput {
   clientId: string;
-  clientSecret: string;
   exportDirectory: string;
   backupStorage: BackupStorageKind;
   googleDriveClientId: string;

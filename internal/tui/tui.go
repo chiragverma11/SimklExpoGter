@@ -24,9 +24,7 @@ type Service interface {
 	SaveSettings(appsvc.SaveSettingsInput) (appsvc.SaveSettingsResult, error)
 	RequestDeviceCode() (simkl.DeviceCodeResponse, error)
 	PollDeviceCode(string) (simkl.DeviceCodeStatusResponse, error)
-	SaveAccessToken(string) (config.Settings, error)
-	StandardAuthURL() (string, error)
-	ExchangeOAuthCode(string) (config.Settings, error)
+	SaveAccessToken(string, string, string, int) (config.Settings, error)
 	ClearAccessToken() (config.Settings, error)
 	RunExport(exporter.Request) (exporter.Result, error)
 	ScheduleState() (appsvc.ScheduleState, error)
@@ -50,7 +48,7 @@ type menuItem struct {
 var menuItems = []menuItem{
 	{key: "1", title: "Status", description: "Config, auth, destination readiness", aliases: []string{"status"}},
 	{key: "2", title: "Settings", description: "Client ID, optional secret, export path", aliases: []string{"settings"}},
-	{key: "3", title: "Authenticate", description: "Simkl PIN login flow", aliases: []string{"auth", "authenticate", "login"}},
+	{key: "3", title: "Authenticate", description: "Simkl AUTH V2 device login", aliases: []string{"auth", "authenticate", "login"}},
 	{key: "4", title: "Easy export", description: "Run a full backup now", aliases: []string{"export", "backup"}},
 	{key: "5", title: "Schedule status", description: "Show system timer and stale guard state", aliases: []string{"schedule status", "timer"}},
 	{key: "6", title: "Configure recurring backup", description: "Daily/weekly timer, content, stale guard", aliases: []string{"schedule", "configure"}},
@@ -284,8 +282,9 @@ func showStatus(service Service, output io.Writer) error {
 	fmt.Fprintln(output)
 	fmt.Fprintln(output, "Config:", configSummary.ConfigPath)
 	fmt.Fprintln(output, "Client ID:", boolLabel(authSummary.ClientIDConfigured))
-	fmt.Fprintln(output, "Client secret:", boolLabel(authSummary.ClientSecretConfigured))
+	fmt.Fprintln(output, "Auth version:", firstNonEmpty(authSummary.AuthVersion, "not connected"))
 	fmt.Fprintln(output, "Access token:", boolLabel(authSummary.AccessTokenConfigured))
+	fmt.Fprintln(output, "Refresh token:", boolLabel(authSummary.RefreshTokenConfigured))
 	fmt.Fprintln(output, "Headless export ready:", boolLabel(authSummary.ReadyForHeadlessRun))
 	fmt.Fprintln(output, "Destination:", firstNonEmpty(configSummary.ExportDirectory, configSummary.SuggestedExportDirectory))
 	return nil
@@ -297,11 +296,7 @@ func editSettings(service Service, reader *bufio.Reader, output io.Writer) error
 		return err
 	}
 
-	clientID, err := promptDefault(reader, output, "Simkl client ID", current.ClientID)
-	if err != nil {
-		return err
-	}
-	clientSecret, err := prompt(reader, output, "Simkl client secret (leave blank to keep current)")
+	clientID, err := promptDefault(reader, output, "Simkl AUTH V2 client ID", current.ClientID)
 	if err != nil {
 		return err
 	}
@@ -312,10 +307,8 @@ func editSettings(service Service, reader *bufio.Reader, output io.Writer) error
 
 	_, err = service.SaveSettings(appsvc.SaveSettingsInput{
 		ClientID:           clientID,
-		ClientSecret:       clientSecret,
 		ExportDirectory:    exportDir,
 		SetClientID:        true,
-		SetClientSecret:    strings.TrimSpace(clientSecret) != "",
 		SetExportDirectory: true,
 	})
 	if err != nil {
@@ -332,16 +325,19 @@ func authenticate(service Service, reader *bufio.Reader, output io.Writer) error
 		return err
 	}
 
-	verificationURL := strings.TrimSpace(deviceCode.VerificationURL)
+	verificationURL := strings.TrimSpace(deviceCode.VerificationURLComplete)
 	if verificationURL == "" {
-		verificationURL = "https://simkl.com/pin/"
+		verificationURL = strings.TrimSpace(deviceCode.VerificationURL)
+	}
+	if verificationURL == "" {
+		verificationURL = "https://simkl.com/pin"
 	}
 
 	fmt.Fprintln(output)
-	fmt.Fprintln(output, "Simkl PIN login")
+	fmt.Fprintln(output, "Simkl device login (Auth V2)")
 	fmt.Fprintln(output, "Open this URL in your browser:")
 	fmt.Fprintln(output, verificationURL)
-	fmt.Fprintln(output, "Enter this code:")
+	fmt.Fprintln(output, "Or go to https://simkl.com/pin and enter this code:")
 	fmt.Fprintln(output, strings.TrimSpace(deviceCode.UserCode))
 
 	answer, err := promptDefault(reader, output, "Poll until approved? [Y/n]", "Y")
@@ -349,7 +345,7 @@ func authenticate(service Service, reader *bufio.Reader, output io.Writer) error
 		return err
 	}
 	if strings.EqualFold(strings.TrimSpace(answer), "n") || strings.EqualFold(strings.TrimSpace(answer), "no") {
-		fmt.Fprintln(output, "Login left pending. Run Authenticate again and approve the displayed PIN.")
+		fmt.Fprintln(output, "Login left pending. Run Authenticate again and approve the new code.")
 		return nil
 	}
 
@@ -368,30 +364,35 @@ func authenticate(service Service, reader *bufio.Reader, output io.Writer) error
 	for {
 		if time.Now().After(deadline) {
 			fmt.Fprintln(output)
-			fmt.Fprintln(output, "Simkl PIN login expired. Restart authentication and approve the new code.")
+			fmt.Fprintln(output, "Simkl device login expired. Restart authentication and approve the new code.")
 			return nil
 		}
 
 		time.Sleep(time.Duration(interval) * time.Second)
-		status, err := service.PollDeviceCode(deviceCode.UserCode)
+		status, err := service.PollDeviceCode(deviceCode.DeviceCode)
 		if err != nil {
 			fmt.Fprintln(output)
 			return err
 		}
 
 		if strings.EqualFold(strings.TrimSpace(status.Result), "OK") && strings.TrimSpace(status.AccessToken) != "" {
-			if _, err := service.SaveAccessToken(status.AccessToken); err != nil {
+			if _, err := service.SaveAccessToken(status.AccessToken, status.RefreshToken, status.Scope, status.ExpiresIn); err != nil {
 				fmt.Fprintln(output)
 				return err
 			}
 			fmt.Fprintln(output)
-			fmt.Fprintln(output, "Access token saved.")
+			fmt.Fprintln(output, "Simkl Auth V2 tokens saved.")
 			return nil
 		}
 
 		message := strings.ToLower(strings.TrimSpace(status.Message))
 		if strings.Contains(message, "slow") {
 			interval += 5
+		}
+		if strings.Contains(message, "expired") {
+			fmt.Fprintln(output)
+			fmt.Fprintln(output, "Simkl device login expired. Restart authentication and approve the new code.")
+			return nil
 		}
 		fmt.Fprint(output, ".")
 	}

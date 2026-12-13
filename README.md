@@ -13,8 +13,8 @@ GUI, TUI and CLI modes share the same settings file, export directory, auth toke
 
 ## Current Abilities
 
-- Save Simkl `client_id`, `client_secret` and export directory
-- Authorize with Simkl through device login in the GUI, Simkl PIN login in the GUI, CLI and TUI; OAuth code exchange is kept only for web apps with a registered redirect URI
+- Save the Simkl AUTH V2 `client_id` and export directory
+- Authorize with Simkl through the AUTH V2 device flow in the GUI, CLI and TUI; only a public client ID is required
 - Run a one-click full backup from the `Easy Export` tab
 - Run selective exports from the `Advanced Export` tab or CLI with media/status filters
 - Export to `csv`, `json` or `both`
@@ -195,16 +195,27 @@ journalctl --user -u SimklExpoGterRecurringBackup.service -n 80 --no-pager
 
 ## Simkl Authentication
 
-For desktop/terminal use, prefer the Simkl PIN flow:
+SimklExpoGter uses **Simkl AUTH V2** only. V1 PIN and OAuth code exchange are
+retired, so any access token created before AUTH V2 shows up as “not connected”
+and must be replaced by running `auth login` again.
+
+Register one app in the [Simkl developer settings](https://simkl.com/settings/developer/)
+with client type **Mobile, desktop & browser apps**. That type requires no
+client secret and supports the device flow.
 
 ```bash
 ./build/bin/SimklExpoGter config set --client-id YOUR_CLIENT_ID --output "$HOME/SimklExpoGterBackups"
 ./build/bin/SimklExpoGter auth login
 ```
 
-Open the printed `https://simkl.com/pin/` URL, enter the displayed code, approve the app, and wait for the CLI to save the access token.
+Open the printed `verification_uri_complete` (or `https://simkl.com/pin` and
+enter the displayed code), approve the app, and wait for the CLI to save the
+tokens. The app stores a 7-day access token plus a sliding 180-day refresh token
+and refreshes it automatically, including from scheduled backups.
 
-Why not `auth url`? Simkl's browser OAuth flow requires `redirect_uri` to match a URL registered in the Simkl developer dashboard byte-for-byte. For CLI/TUI/desktop binaries, the PIN flow avoids `redirect_uri` and does not require `client_secret`. The old `auth url` command is kept as a compatibility alias for PIN login. `auth oauth-url` and `auth exchange --code` are only for apps that have a real registered redirect URI.
+AUTH V2 client IDs are public, so packagers may also supply one at build time
+through the `SIMKL_CLIENT_ID` environment variable. A client ID saved with
+`config set` always wins.
 
 ## GUI Usage
 
@@ -234,14 +245,13 @@ The GUI has three main work areas:
 
 Typical setup flow:
 
-1. Create a Simkl app and copy the `client_id`
+1. Create a Simkl app (type **Mobile, desktop & browser apps**) and copy the `client_id`
 2. Open `SimklExpoGter`
 3. Save the `client_id`
-4. Save the `client_secret` if you want OAuth code exchange support
-5. Choose an export directory or configure Google Drive
-6. Complete auth
-7. Run a backup
-8. Optionally configure recurring backups
+4. Choose an export directory or configure Google Drive
+5. Complete the AUTH V2 device login
+6. Run a backup
+7. Optionally configure recurring backups
 
 ## TUI Usage
 
@@ -278,9 +288,9 @@ On Windows, the TUI enables console Virtual Terminal Processing automatically an
 
 Current TUI abilities:
 
-- edit Simkl client ID, optional secret and export directory
-- authenticate with Simkl PIN login
-- clear saved access token
+- edit the Simkl AUTH V2 client ID and export directory
+- authenticate with the Simkl device flow
+- clear saved Simkl tokens
 - run an easy export with saved/default options
 - inspect and configure recurring backups
 - show export result files and warnings
@@ -304,7 +314,6 @@ Current top-level commands:
 - `config show`
 - `config set`
 - `auth login`
-- `auth exchange`
 - `auth status`
 - `auth clear`
 - `tui`
@@ -326,7 +335,7 @@ SimklExpoGter config show
 Persist config values:
 
 ```bash
-SimklExpoGter config set --client-id "your-client-id" --secret "your-client-secret" --output "./exports"
+SimklExpoGter config set --client-id "your-client-id" --output "./exports"
 ```
 
 Configure Telegram bot uploads:
@@ -339,14 +348,14 @@ For Telegram uploads, add the bot to the target chat/channel first. For channels
 
 Notes:
 
-- `--secret` is an alias for `--client-secret`
+- `--client-id` is the public Simkl AUTH V2 client ID; no client secret is used
 - `config set` supports partial updates
 - `--output` persists the default export directory for GUI, TUI and CLI use
 - `--backup-storage` accepts `local`, `gdrive`, or `telegram`
 
 ### Auth Commands
 
-Start Simkl PIN login:
+Start Simkl AUTH V2 device login:
 
 ```bash
 SimklExpoGter auth login
@@ -358,13 +367,7 @@ Show auth readiness as compact JSON:
 SimklExpoGter auth status
 ```
 
-Legacy OAuth exchange for apps with a registered redirect URI:
-
-```bash
-SimklExpoGter auth exchange --code "PASTE_CODE_HERE"
-```
-
-Clear the saved access token:
+Clear the saved Simkl tokens (the refresh token is revoked with Simkl first):
 
 ```bash
 SimklExpoGter auth clear
@@ -412,6 +415,8 @@ Supported `run` flags:
 - `--memos`: default `true`
 - `--next-watch-info`: default `true`
 - `--episode-watched-at`: default `true`
+- `--include-all-episodes`: `yes|original`, default `yes`
+- `--allow-rewatch`: include rewatch entries, default `false` (PRO/VIP only)
 - `--activity-check`: default `false`
 
 Exit codes:
@@ -474,8 +479,10 @@ Typical paths:
 Saved values include:
 
 - `clientId`
-- `clientSecret`
 - `accessToken`
+- `refreshToken`
+- `tokenExpiry`
+- `tokenScope`
 - `exportDirectory`
 - `backup`
 - `lastActivities`
@@ -553,7 +560,9 @@ What changed:
 
 The export behavior is modeled against the local `live Simkl API docs` reference, especially:
 
-- `/oauth/pin`
+- `/oauth2/device`
+- `/oauth2/token`
+- `/oauth2/revoke`
 - `/sync/activities`
 - `/sync/all-items`
 

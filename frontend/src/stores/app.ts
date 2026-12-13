@@ -13,10 +13,8 @@ import {
   checkDeviceAuth,
   checkGoogleDriveAuth,
   disconnectGoogleDrive as disconnectGoogleDriveBinding,
-  exchangeOAuthCode,
   exportSettingsBackup as exportSettingsBackupBinding,
   getAppState,
-  getStandardAuthURL,
   importSettingsBackup as importSettingsBackupBinding,
   logout,
   openExternal,
@@ -34,14 +32,12 @@ export interface AppStoreState {
   isSaving: boolean;
   isSettingsBackupBusy: boolean;
   isAuthorized: boolean;
-  hasClientSecret: boolean;
   savedBackupStorage: BackupStorageKind;
   exportDirectory: string;
   savedExportDirectory: string;
   configPath: string;
   savedClientId: string;
   clientId: string;
-  clientSecret: string;
   backupStorage: BackupStorageKind;
   savedGoogleDriveClientId: string;
   googleDriveClientId: string;
@@ -61,7 +57,6 @@ export interface AppStoreState {
   hasTelegramBotToken: boolean;
   pendingAuth: DeviceAuthSession | null;
   pendingGoogleDriveAuth: GoogleDriveAuthSession | null;
-  oauthPending: boolean;
   authMessage: string;
   exportProgress: string;
   scheduleSupported: boolean;
@@ -106,14 +101,12 @@ const initialState: AppStoreState = {
   isSaving: false,
   isSettingsBackupBusy: false,
   isAuthorized: false,
-  hasClientSecret: false,
   savedBackupStorage: "local",
   exportDirectory: "",
   savedExportDirectory: "",
   configPath: "",
   savedClientId: "",
   clientId: "",
-  clientSecret: "",
   backupStorage: "local",
   savedGoogleDriveClientId: "",
   googleDriveClientId: "",
@@ -133,7 +126,6 @@ const initialState: AppStoreState = {
   hasTelegramBotToken: false,
   pendingAuth: null,
   pendingGoogleDriveAuth: null,
-  oauthPending: false,
   authMessage: "",
   exportProgress: "Idle",
   scheduleSupported: false,
@@ -242,8 +234,6 @@ function mapAppState(state: AppState): Partial<AppStoreState> {
     savedExportDirectory: state.settings.exportDirectory ?? "",
     savedClientId: (state.settings.clientId ?? "").trim(),
     clientId: state.settings.clientId ?? "",
-    clientSecret: "",
-    hasClientSecret: Boolean(state.settings.hasClientSecret),
     exportDirectory:
       state.settings.exportDirectory ||
       state.settings.suggestedExportDirectory ||
@@ -375,7 +365,6 @@ function createAppStore() {
       patchState({
         isAuthorized: true,
         pendingAuth: null,
-        oauthPending: false,
         exportProgress: "Ready for export",
       });
       stopDevicePolling();
@@ -548,7 +537,6 @@ function createAppStore() {
       const current = get(state);
       const next = await saveSettingsBinding({
         clientId: current.clientId.trim(),
-        clientSecret: current.clientSecret.trim(),
         exportDirectory: current.exportDirectory.trim(),
         backupStorage: current.backupStorage,
         googleDriveClientId: current.googleDriveClientId.trim(),
@@ -620,7 +608,7 @@ function createAppStore() {
   }
 
   async function beginDeviceLogin() {
-    patchState({ authMessage: "", oauthPending: false });
+    patchState({ authMessage: "" });
 
     try {
       await saveSettings();
@@ -636,31 +624,7 @@ function createAppStore() {
       patchState({
         authMessage: extractErrorMessage(
           error,
-          "Failed to start Simkl PIN login.",
-        ),
-      });
-    }
-  }
-
-  async function beginOAuthLogin() {
-    patchState({ authMessage: "", pendingAuth: null });
-    stopDevicePolling();
-
-    try {
-      await saveSettings();
-      const authUrl = await getStandardAuthURL();
-      openExternal(authUrl);
-      patchState({
-        oauthPending: true,
-        exportProgress: "Waiting for legacy OAuth code",
-        authMessage:
-          "Legacy OAuth only: use this only when your Simkl app has a registered redirect URI.",
-      });
-    } catch (error) {
-      patchState({
-        authMessage: extractErrorMessage(
-          error,
-          "Failed to get the Simkl OAuth URL. Prefer PIN login for desktop/CLI.",
+          "Failed to start Simkl Auth V2 device login.",
         ),
       });
     }
@@ -690,38 +654,12 @@ function createAppStore() {
     }
   }
 
-  async function submitOAuthCode(code: string) {
-    const trimmed = code.trim();
-    if (!trimmed) return;
-
-    patchState({ authMessage: "" });
-
-    try {
-      await saveSettings();
-      const next = await exchangeOAuthCode(trimmed);
-      applyAppState(next);
-      patchState({
-        oauthPending: false,
-        exportProgress: "OAuth authorization complete",
-        authMessage: "Simkl access token saved.",
-      });
-    } catch (error) {
-      patchState({
-        authMessage: extractErrorMessage(
-          error,
-          "Failed to exchange the authorization code.",
-        ),
-      });
-    }
-  }
-
   async function clearToken() {
     try {
       const next = await logout();
       applyAppState(next);
       patchState({
         pendingAuth: null,
-        oauthPending: false,
         exportProgress: "Authorization cleared",
         authMessage: "Access token removed.",
       });
@@ -829,9 +767,7 @@ function createAppStore() {
     saveSchedule,
     pickExportDirectory,
     beginDeviceLogin,
-    beginOAuthLogin,
     beginGoogleDriveLogin,
-    submitOAuthCode,
     clearToken,
     disconnectGoogleDrive,
     exportSettingsBackup,

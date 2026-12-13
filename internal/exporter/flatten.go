@@ -35,6 +35,10 @@ var compactHeaders = []string{
 	"ids.anidb",
 	"memo.text",
 	"memo.is_private",
+	"next_to_watch_info.title",
+	"next_to_watch_info.season",
+	"next_to_watch_info.episode",
+	"next_to_watch_info.date",
 }
 
 var compactEpisodeHeaders = []string{
@@ -52,6 +56,9 @@ var compactEpisodeHeaders = []string{
 	"ids.tvdb",
 	"ids.mal",
 	"ids.anidb",
+	"episode_title",
+	"runtime",
+	"ids.tvdb_id",
 }
 
 func rowsForItems(items []map[string]any, mediaType, fieldMode string) []map[string]string {
@@ -97,6 +104,9 @@ func episodeRowsForItems(items []map[string]any, mediaType, fieldMode string) []
 						"ids.tvdb":           stringValue(parentIDs["tvdb"]),
 						"ids.mal":            stringValue(parentIDs["mal"]),
 						"ids.anidb":          stringValue(parentIDs["anidb"]),
+						"episode_title":      stringValue(episode["title"]),
+						"runtime":            stringValue(episode["runtime"]),
+						"ids.tvdb_id":        nestedString(episode, "ids", "tvdb_id"),
 					}
 					rows = append(rows, row)
 					continue
@@ -195,6 +205,13 @@ func compactItemRow(item map[string]any, mediaType string) map[string]string {
 	if memo := mapValue(item["memo"]); len(memo) > 0 {
 		row["memo.text"] = stringValue(memo["text"])
 		row["memo.is_private"] = stringValue(memo["is_private"])
+	}
+
+	if next := mapValue(item["next_to_watch_info"]); len(next) > 0 {
+		row["next_to_watch_info.title"] = stringValue(next["title"])
+		row["next_to_watch_info.season"] = stringValue(next["season"])
+		row["next_to_watch_info.episode"] = stringValue(next["episode"])
+		row["next_to_watch_info.date"] = stringValue(next["date"])
 	}
 
 	return row

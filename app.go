@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +45,6 @@ type AppState struct {
 
 type SettingsState struct {
 	ClientID                   string `json:"clientId"`
-	HasClientSecret            bool   `json:"hasClientSecret"`
 	ExportDirectory            string `json:"exportDirectory"`
 	SuggestedExportDirectory   string `json:"suggestedExportDirectory"`
 	HasAccessToken             bool   `json:"hasAccessToken"`
@@ -63,7 +63,6 @@ type SettingsState struct {
 
 type SaveSettingsInput struct {
 	ClientID                string `json:"clientId"`
-	ClientSecret            string `json:"clientSecret"`
 	ExportDirectory         string `json:"exportDirectory"`
 	BackupStorage           string `json:"backupStorage"`
 	GoogleDriveClientID     string `json:"googleDriveClientId"`
@@ -142,6 +141,7 @@ type GoogleDriveAuthStatus struct {
 }
 
 type deviceAuthSession struct {
+	DeviceCode             string
 	UserCode               string
 	VerificationURL        string
 	IntervalSeconds        int
@@ -184,7 +184,6 @@ func (a *App) GetAppState() (AppState, error) {
 func (a *App) SaveSettings(input SaveSettingsInput) (AppState, error) {
 	result, err := a.svc.SaveSettings(appsvc.SaveSettingsInput{
 		ClientID:                   input.ClientID,
-		ClientSecret:               input.ClientSecret,
 		ExportDirectory:            input.ExportDirectory,
 		BackupStorage:              input.BackupStorage,
 		GoogleDriveClientID:        input.GoogleDriveClientID,
@@ -195,7 +194,6 @@ func (a *App) SaveSettings(input SaveSettingsInput) (AppState, error) {
 		TelegramThreadID:           input.TelegramThreadID,
 		TelegramCaption:            input.TelegramCaption,
 		SetClientID:                true,
-		SetClientSecret:            true,
 		SetExportDirectory:         true,
 		SetBackupStorage:           true,
 		SetGoogleDriveClientID:     true,
@@ -329,9 +327,15 @@ func (a *App) StartDeviceAuth() (DeviceAuthSessionView, error) {
 		return DeviceAuthSessionView{}, err
 	}
 
+	verificationURL := strings.TrimSpace(response.VerificationURLComplete)
+	if verificationURL == "" {
+		verificationURL = strings.TrimSpace(response.VerificationURL)
+	}
+
 	session := &deviceAuthSession{
+		DeviceCode:             response.DeviceCode,
 		UserCode:               response.UserCode,
-		VerificationURL:        response.VerificationURL,
+		VerificationURL:        verificationURL,
 		IntervalSeconds:        response.Interval,
 		CurrentIntervalSeconds: response.Interval,
 		ExpiresAt:              time.Now().UTC().Add(time.Duration(response.ExpiresIn) * time.Second),
@@ -359,26 +363,26 @@ func (a *App) CheckDeviceAuth() (DeviceAuthStatus, error) {
 		}, nil
 	}
 
-	response, err := a.svc.PollDeviceCode(session.UserCode)
+	response, err := a.svc.PollDeviceCode(session.DeviceCode)
 	if err != nil {
 		return DeviceAuthStatus{}, err
 	}
 
 	switch {
 	case strings.EqualFold(strings.TrimSpace(response.Result), "OK") || strings.TrimSpace(response.AccessToken) != "":
-		if _, err := a.svc.SaveAccessToken(response.AccessToken); err != nil {
+		if _, err := a.svc.SaveAccessToken(response.AccessToken, response.RefreshToken, response.Scope, response.ExpiresIn); err != nil {
 			return DeviceAuthStatus{}, err
 		}
 		a.clearAuthSession()
 		return DeviceAuthStatus{
 			State:   "authorized",
-			Message: "Simkl access token saved.",
+			Message: "Simkl Auth V2 tokens saved.",
 		}, nil
 
 	case strings.EqualFold(strings.TrimSpace(response.Message), "Slow down"):
 		a.authMu.Lock()
 		if a.authSession != nil {
-			newInterval := a.authSession.CurrentIntervalSeconds * 2
+			newInterval := a.authSession.CurrentIntervalSeconds + 5
 			if newInterval > 30 {
 				newInterval = 30
 			}
@@ -398,6 +402,13 @@ func (a *App) CheckDeviceAuth() (DeviceAuthStatus, error) {
 			State:   "pending",
 			Message: "Authorization pending - approve the request on the Simkl pin page.",
 			Session: session.view(),
+		}, nil
+
+	case strings.EqualFold(strings.TrimSpace(response.Message), "Expired token"):
+		a.clearAuthSession()
+		return DeviceAuthStatus{
+			State:   "expired",
+			Message: "The Simkl device code expired. Start a new login flow.",
 		}, nil
 
 	case strings.EqualFold(strings.TrimSpace(response.Result), "KO"):
@@ -430,23 +441,6 @@ func (a *App) Logout() (AppState, error) {
 		return AppState{}, err
 	}
 	a.clearAuthSession()
-
-	return a.buildState(settings), nil
-}
-
-func (a *App) GetOAuthRedirectURI() string {
-	return a.svc.OAuthRedirectURI()
-}
-
-func (a *App) GetStandardAuthURL() (string, error) {
-	return a.svc.StandardAuthURL()
-}
-
-func (a *App) ExchangeOAuthCode(code string) (AppState, error) {
-	settings, err := a.svc.ExchangeOAuthCode(code)
-	if err != nil {
-		return AppState{}, err
-	}
 
 	return a.buildState(settings), nil
 }
@@ -555,10 +549,9 @@ func (a *App) buildStateWithSchedule(settings config.Settings, scheduleState app
 	return AppState{
 		Settings: SettingsState{
 			ClientID:                   settings.ClientID,
-			HasClientSecret:            strings.TrimSpace(settings.ClientSecret) != "",
 			ExportDirectory:            settings.ExportDirectory,
 			SuggestedExportDirectory:   appsvc.DefaultExportDirectory(),
-			HasAccessToken:             strings.TrimSpace(settings.AccessToken) != "",
+			HasAccessToken:             appsvc.IsSimklAuthorized(settings),
 			ConfigPath:                 a.svc.Path(),
 			BackupStorage:              firstNonEmpty(settings.Backup.StorageKind, config.BackupStorageLocal),
 			GoogleDriveClientID:        settings.Backup.GoogleDrive.ClientID,
@@ -675,7 +668,7 @@ func (s *deviceAuthSession) view() *DeviceAuthSessionView {
 	return &DeviceAuthSessionView{
 		UserCode:        s.UserCode,
 		VerificationURL: s.VerificationURL,
-		PinURL:          "https://simkl.com/pin/" + s.UserCode,
+		PinURL:          "https://simkl.com/pin?user_code=" + url.QueryEscape(s.UserCode),
 		IntervalSeconds: s.CurrentIntervalSeconds,
 		ExpiresAt:       s.ExpiresAt.UTC().Format(time.RFC3339),
 	}

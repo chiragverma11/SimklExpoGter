@@ -3,10 +3,8 @@ import {
   CheckGoogleDriveAuth,
   ChooseExportDirectory,
   DisconnectGoogleDrive,
-  ExchangeOAuthCode,
   ExportSettingsBackup,
   GetAppState,
-  GetStandardAuthURL,
   ImportSettingsBackup,
   Logout,
   RunExport,
@@ -49,9 +47,6 @@ export const disconnectGoogleDrive = () =>
 export const logout = () => Logout() as Promise<AppState>;
 export const runExport = (request: ExportRequest) =>
   RunExport(request as unknown as Parameters<typeof RunExport>[0]) as Promise<ExportResult>;
-export const getStandardAuthURL = () => GetStandardAuthURL();
-export const exchangeOAuthCode = (code: string) =>
-  ExchangeOAuthCode(code) as Promise<AppState>;
 export const exportSettingsBackup = (password: string) =>
   ExportSettingsBackup(password) as Promise<string>;
 export const importSettingsBackup = (password: string) =>

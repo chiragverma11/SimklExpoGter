@@ -30,6 +30,10 @@ type Request struct {
 	EpisodeWatchedAt     bool     `json:"episodeWatchedAt"`
 	IncludeMemos         bool     `json:"includeMemos"`
 	IncludeNextWatchInfo bool     `json:"includeNextWatchInfo"`
+	IncludeAllEpisodes   string   `json:"includeAllEpisodes"`
+	EpisodeRuntime       bool     `json:"episodeRuntime"`
+	EpisodeTvdbID        bool     `json:"episodeTvdbId"`
+	AllowRewatch         bool     `json:"allowRewatch"`
 	OutputFormat         string   `json:"outputFormat"`
 	FieldMode            string   `json:"fieldMode"`
 	Grouping             string   `json:"grouping"`

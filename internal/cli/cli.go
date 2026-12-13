@@ -36,9 +36,7 @@ type Service interface {
 	SaveSettings(appsvc.SaveSettingsInput) (appsvc.SaveSettingsResult, error)
 	RequestDeviceCode() (simkl.DeviceCodeResponse, error)
 	PollDeviceCode(string) (simkl.DeviceCodeStatusResponse, error)
-	SaveAccessToken(string) (config.Settings, error)
-	StandardAuthURL() (string, error)
-	ExchangeOAuthCode(string) (config.Settings, error)
+	SaveAccessToken(string, string, string, int) (config.Settings, error)
 	ClearAccessToken() (config.Settings, error)
 	RunExport(exporter.Request) (exporter.Result, error)
 	RunScheduledExport(exporter.Request, string) (appsvc.ScheduledExportResult, error)
@@ -145,8 +143,6 @@ func runConfigSetCommand(args []string, stdout, stderr io.Writer, service Servic
 	fs.SetOutput(io.Discard)
 
 	var clientID string
-	var clientSecret string
-	var secretAlias string
 	var output string
 	var backupStorage string
 	var telegramBotToken string
@@ -154,9 +150,7 @@ func runConfigSetCommand(args []string, stdout, stderr io.Writer, service Servic
 	var telegramThreadID string
 	var telegramCaption string
 
-	fs.StringVar(&clientID, "client-id", "", "Persist the Simkl client ID.")
-	fs.StringVar(&clientSecret, "client-secret", "", "Persist the Simkl client secret.")
-	fs.StringVar(&secretAlias, "secret", "", "Alias for --client-secret.")
+	fs.StringVar(&clientID, "client-id", "", "Persist the Simkl AUTH V2 client ID.")
 	fs.StringVar(&output, "output", "", "Persist the default export directory.")
 	fs.StringVar(&backupStorage, "backup-storage", "", "Persist backup storage: local, gdrive, telegram.")
 	fs.StringVar(&telegramBotToken, "telegram-bot-token", "", "Persist Telegram bot token.")
@@ -175,15 +169,9 @@ func runConfigSetCommand(args []string, stdout, stderr io.Writer, service Servic
 		return ExitUsageError
 	}
 
-	resolvedSecret, err := resolveAliasedValue(clientSecret, secretAlias, "--client-secret", "--secret")
-	if err != nil {
-		return printError(stderr, err)
-	}
-
 	visited := visitedFlags(fs)
 	input := appsvc.SaveSettingsInput{
-		ClientID:           clientID,
-		ClientSecret:       resolvedSecret,
+		ClientID:            clientID,
 		ExportDirectory:     output,
 		BackupStorage:       backupStorage,
 		TelegramBotToken:    telegramBotToken,
@@ -191,7 +179,6 @@ func runConfigSetCommand(args []string, stdout, stderr io.Writer, service Servic
 		TelegramThreadID:    telegramThreadID,
 		TelegramCaption:     telegramCaption,
 		SetClientID:         visited["client-id"],
-		SetClientSecret:     visited["client-secret"] || visited["secret"],
 		SetExportDirectory:  visited["output"],
 		SetBackupStorage:    visited["backup-storage"],
 		SetTelegramBotToken: visited["telegram-bot-token"],
@@ -200,7 +187,7 @@ func runConfigSetCommand(args []string, stdout, stderr io.Writer, service Servic
 		SetTelegramCaption:  visited["telegram-caption"],
 	}
 
-	if !input.SetClientID && !input.SetClientSecret && !input.SetExportDirectory && !input.SetBackupStorage && !input.SetTelegramBotToken && !input.SetTelegramChatID && !input.SetTelegramThreadID && !input.SetTelegramCaption {
+	if !input.SetClientID && !input.SetExportDirectory && !input.SetBackupStorage && !input.SetTelegramBotToken && !input.SetTelegramChatID && !input.SetTelegramThreadID && !input.SetTelegramCaption {
 		return printError(stderr, newUsageError("config set requires at least one flag"))
 	}
 
@@ -219,20 +206,8 @@ func runAuthCommand(args []string, stdout, stderr io.Writer, service Service) in
 	}
 
 	switch strings.ToLower(strings.TrimSpace(args[0])) {
-	case "login", "pin", "device", "url":
-		if strings.EqualFold(strings.TrimSpace(args[0]), "url") {
-			fmt.Fprintln(stderr, "Simkl OAuth URL auth requires an exact registered redirect_uri. Using PIN login instead, which is correct for CLI/TUI.")
-		}
-		return runAuthPINCommand(args[1:], stdout, stderr, service)
-	case "exchange":
-		return runAuthExchangeCommand(args[1:], stdout, stderr, service)
-	case "oauth-url":
-		authURL, err := service.StandardAuthURL()
-		if err != nil {
-			return printError(stderr, err)
-		}
-		fmt.Fprintln(stdout, authURL)
-		return ExitSuccess
+	case "login", "device":
+		return runAuthDeviceCommand(args[1:], stdout, stderr, service)
 	case "status":
 		summary, err := service.AuthSummary()
 		if err != nil {
@@ -252,21 +227,21 @@ func runAuthCommand(args []string, stdout, stderr io.Writer, service Service) in
 	}
 }
 
-func runAuthPINCommand(args []string, stdout, stderr io.Writer, service Service) int {
+func runAuthDeviceCommand(args []string, stdout, stderr io.Writer, service Service) int {
 	fs := flag.NewFlagSet("auth login", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
 	var noPoll bool
-	fs.BoolVar(&noPoll, "no-poll", false, "Print the PIN code and exit instead of waiting for approval.")
+	fs.BoolVar(&noPoll, "no-poll", false, "Print the device user code and exit instead of waiting for approval.")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			printAuthPINHelp(stdout)
+			printAuthDeviceHelp(stdout)
 			return ExitSuccess
 		}
 		fmt.Fprintln(stderr, err)
 		fmt.Fprintln(stderr)
-		printAuthPINHelp(stderr)
+		printAuthDeviceHelp(stderr)
 		return ExitUsageError
 	}
 
@@ -275,17 +250,20 @@ func runAuthPINCommand(args []string, stdout, stderr io.Writer, service Service)
 		return printError(stderr, err)
 	}
 
-	verificationURL := strings.TrimSpace(deviceCode.VerificationURL)
+	verificationURL := strings.TrimSpace(deviceCode.VerificationURLComplete)
 	if verificationURL == "" {
-		verificationURL = "https://simkl.com/pin/"
+		verificationURL = strings.TrimSpace(deviceCode.VerificationURL)
+	}
+	if verificationURL == "" {
+		verificationURL = "https://simkl.com/pin"
 	}
 
-	fmt.Fprintln(stdout, "Simkl PIN login")
+	fmt.Fprintln(stdout, "Simkl device login (Auth V2)")
 	fmt.Fprintf(stdout, "Open: %s\n", verificationURL)
-	fmt.Fprintf(stdout, "Enter code: %s\n", strings.TrimSpace(deviceCode.UserCode))
+	fmt.Fprintf(stdout, "Or go to https://simkl.com/pin and enter: %s\n", strings.TrimSpace(deviceCode.UserCode))
 
 	if noPoll {
-		fmt.Fprintln(stdout, "Run this command again without --no-poll after approving, or use the TUI login.")
+		fmt.Fprintln(stdout, "Approve this code now; the code expires in 15 minutes. To poll from the terminal, rerun without --no-poll and approve the new code it prints.")
 		return ExitSuccess
 	}
 
@@ -304,29 +282,33 @@ func runAuthPINCommand(args []string, stdout, stderr io.Writer, service Service)
 	for {
 		if time.Now().After(deadline) {
 			fmt.Fprintln(stdout)
-			return printError(stderr, newUsageError("Simkl PIN login expired; run auth login again"))
+			return printError(stderr, newUsageError("Simkl device login expired; run auth login again"))
 		}
 
 		time.Sleep(time.Duration(interval) * time.Second)
-		status, err := service.PollDeviceCode(deviceCode.UserCode)
+		status, err := service.PollDeviceCode(deviceCode.DeviceCode)
 		if err != nil {
 			fmt.Fprintln(stdout)
 			return printError(stderr, err)
 		}
 
 		if strings.EqualFold(strings.TrimSpace(status.Result), "OK") && strings.TrimSpace(status.AccessToken) != "" {
-			if _, err := service.SaveAccessToken(status.AccessToken); err != nil {
+			if _, err := service.SaveAccessToken(status.AccessToken, status.RefreshToken, status.Scope, status.ExpiresIn); err != nil {
 				fmt.Fprintln(stdout)
 				return printError(stderr, err)
 			}
 			fmt.Fprintln(stdout)
-			fmt.Fprintln(stdout, "Access token saved.")
+			fmt.Fprintln(stdout, "Simkl Auth V2 tokens saved.")
 			return ExitSuccess
 		}
 
 		message := strings.ToLower(strings.TrimSpace(status.Message))
 		if strings.Contains(message, "slow") {
 			interval += 5
+		}
+		if strings.Contains(message, "expired") {
+			fmt.Fprintln(stdout)
+			return printError(stderr, newUsageError("Simkl device login expired; run auth login again"))
 		}
 		fmt.Fprint(stdout, ".")
 	}
@@ -445,36 +427,6 @@ func runScheduleLingerCommand(stdout, stderr io.Writer) int {
 	return ExitSuccess
 }
 
-func runAuthExchangeCommand(args []string, stdout, stderr io.Writer, service Service) int {
-	fs := flag.NewFlagSet("auth exchange", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-
-	var code string
-	fs.StringVar(&code, "code", "", "OAuth code copied from the Simkl approval page.")
-
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printAuthExchangeHelp(stdout)
-			return ExitSuccess
-		}
-		fmt.Fprintln(stderr, err)
-		fmt.Fprintln(stderr)
-		printAuthExchangeHelp(stderr)
-		return ExitUsageError
-	}
-
-	if strings.TrimSpace(code) == "" {
-		return printError(stderr, newUsageError("auth exchange requires --code"))
-	}
-
-	if _, err := service.ExchangeOAuthCode(code); err != nil {
-		return printError(stderr, err)
-	}
-
-	fmt.Fprintln(stdout, "Access token saved.")
-	return ExitSuccess
-}
-
 func runExportCommand(args []string, stdout, stderr io.Writer, service Service) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -494,6 +446,8 @@ func runExportCommand(args []string, stdout, stderr io.Writer, service Service) 
 	var memos bool
 	var nextWatchInfo bool
 	var episodeWatchedAt bool
+	var includeAllEpisodes string
+	var allowRewatch bool
 	var activityCheck bool
 	var scheduled bool
 	var maxBackupAge string
@@ -513,6 +467,8 @@ func runExportCommand(args []string, stdout, stderr io.Writer, service Service) 
 	fs.BoolVar(&memos, "memos", true, "Include memos in the export request.")
 	fs.BoolVar(&nextWatchInfo, "next-watch-info", true, "Include next-watch info in the export request.")
 	fs.BoolVar(&episodeWatchedAt, "episode-watched-at", true, "Include episode watched-at timestamps.")
+	fs.StringVar(&includeAllEpisodes, "include-all-episodes", "yes", "Episode history for completed/dropped items: yes or original.")
+	fs.BoolVar(&allowRewatch, "allow-rewatch", false, "Ask Simkl for one entry per rewatch session (PRO/VIP only).")
 	fs.BoolVar(&activityCheck, "activity-check", false, "Use /sync/activities before exporting.")
 	fs.BoolVar(&scheduled, "scheduled", false, "Run as a scheduled backup and skip when the last successful backup is still fresh.")
 	fs.StringVar(&maxBackupAge, "max-backup-age", "", "Override scheduled stale threshold, e.g. 12h, 24h, 3d, 1w.")
@@ -554,6 +510,8 @@ func runExportCommand(args []string, stdout, stderr io.Writer, service Service) 
 		EpisodeWatchedAt:     episodeWatchedAt,
 		IncludeMemos:         memos,
 		IncludeNextWatchInfo: nextWatchInfo,
+		IncludeAllEpisodes:   strings.TrimSpace(includeAllEpisodes),
+		AllowRewatch:         allowRewatch,
 		OutputFormat:         strings.TrimSpace(outputFormat),
 		FieldMode:            strings.TrimSpace(resolvedFieldMode),
 		Grouping:             strings.TrimSpace(grouping),
@@ -700,7 +658,6 @@ func printRootHelp(w io.Writer) {
 	fmt.Fprintln(w, "  SimklExpoGter config show")
 	fmt.Fprintln(w, "  SimklExpoGter config set [flags]")
 	fmt.Fprintln(w, "  SimklExpoGter auth login")
-	fmt.Fprintln(w, "  SimklExpoGter auth exchange --code <code>")
 	fmt.Fprintln(w, "  SimklExpoGter auth status")
 	fmt.Fprintln(w, "  SimklExpoGter auth clear")
 	fmt.Fprintln(w, "  SimklExpoGter schedule status")
@@ -710,9 +667,8 @@ func printRootHelp(w io.Writer) {
 	fmt.Fprintln(w, "  SimklExpoGter tui")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Examples:")
-	fmt.Fprintln(w, "  SimklExpoGter config set --client-id abc123 --secret shhh --output ./exports")
+	fmt.Fprintln(w, "  SimklExpoGter config set --client-id abc123 --output ./exports")
 	fmt.Fprintln(w, "  SimklExpoGter auth login")
-	fmt.Fprintln(w, "  SimklExpoGter auth exchange --code ABCD-1234")
 	fmt.Fprintln(w, "  SimklExpoGter run --mode all --content anime,movie,series --output ./exports")
 	fmt.Fprintln(w, "  SimklExpoGter schedule enable --frequency daily --time 02:00 --max-backup-age 24h")
 }
@@ -735,6 +691,8 @@ func printRunHelp(w io.Writer) {
 	fmt.Fprintln(w, "  --memos                      Include memos (default true)")
 	fmt.Fprintln(w, "  --next-watch-info            Include next-watch info (default true)")
 	fmt.Fprintln(w, "  --episode-watched-at         Include episode watched-at timestamps (default true)")
+	fmt.Fprintln(w, "  --include-all-episodes       Episode history: yes|original (default yes)")
+	fmt.Fprintln(w, "  --allow-rewatch              Include rewatch entries (PRO/VIP only, default false)")
 	fmt.Fprintln(w, "  --activity-check             Use activity check before export (default false)")
 	fmt.Fprintln(w, "  --scheduled                  Run as scheduled backup and skip if backup is fresh")
 	fmt.Fprintln(w, "  --max-backup-age             Override stale threshold: 12h, 24h, 3d, 1w")
@@ -749,12 +707,11 @@ func printConfigHelp(w io.Writer) {
 
 func printConfigSetHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  SimklExpoGter config set --client-id <id> [--client-secret <secret>] [--output <dir>]")
+	fmt.Fprintln(w, "  SimklExpoGter config set --client-id <id> [--output <dir>]")
 	fmt.Fprintln(w, "  SimklExpoGter config set --backup-storage telegram --telegram-bot-token <token> --telegram-chat-id <id>")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Flags:")
-	fmt.Fprintln(w, "  --client-id                  Persist the Simkl client ID")
-	fmt.Fprintln(w, "  --client-secret, --secret    Persist the Simkl client secret")
+	fmt.Fprintln(w, "  --client-id                  Persist the Simkl AUTH V2 client ID")
 	fmt.Fprintln(w, "  --output                     Persist the default export directory")
 	fmt.Fprintln(w, "  --backup-storage             Persist backup storage: local, gdrive, telegram")
 	fmt.Fprintln(w, "  --telegram-bot-token         Persist Telegram bot token")
@@ -766,26 +723,18 @@ func printConfigSetHelp(w io.Writer) {
 func printAuthHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  SimklExpoGter auth login")
-	fmt.Fprintln(w, "  SimklExpoGter auth pin")
 	fmt.Fprintln(w, "  SimklExpoGter auth status")
 	fmt.Fprintln(w, "  SimklExpoGter auth clear")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Notes:")
-	fmt.Fprintln(w, "  auth login uses the Simkl PIN flow and does not require client_secret or redirect_uri.")
-	fmt.Fprintln(w, "  auth url is kept as a compatibility alias for auth login.")
-	fmt.Fprintln(w, "  oauth-url and exchange are only for web apps with a registered redirect_uri.")
+	fmt.Fprintln(w, "  auth login uses the Simkl AUTH V2 device flow and needs only a client_id.")
+	fmt.Fprintln(w, "  auth device is an alias for auth login.")
+	fmt.Fprintln(w, "  Simkl AUTH V1 PIN and OAuth exchange are retired and unsupported.")
 }
 
-func printAuthPINHelp(w io.Writer) {
+func printAuthDeviceHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  SimklExpoGter auth login [--no-poll]")
-}
-
-func printAuthExchangeHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  SimklExpoGter auth exchange --code <code>")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "OAuth code exchange requires the redirect_uri registered in Simkl developer settings.")
 }
 
 func printScheduleHelp(w io.Writer) {

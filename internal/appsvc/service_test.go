@@ -111,41 +111,10 @@ func TestRunExportRequiresAccessToken(t *testing.T) {
 	}
 }
 
-func TestStandardAuthURLRequiresClientID(t *testing.T) {
-	service := newTestService(t, config.Settings{})
-
-	_, err := service.StandardAuthURL()
-	if !IsPrerequisiteError(err) {
-		t.Fatalf("expected prerequisite error, got %v", err)
-	}
-}
-
-func TestStandardAuthURLIncludesClientID(t *testing.T) {
-	service := newTestService(t, config.Settings{ClientID: "client-1"})
-
-	authURL, err := service.StandardAuthURL()
-	if err != nil {
-		t.Fatalf("StandardAuthURL returned error: %v", err)
-	}
-	if want := "client_id=client-1"; !contains(authURL, want) {
-		t.Fatalf("expected auth URL to contain %q, got %q", want, authURL)
-	}
-}
-
-func TestExchangeOAuthCodeRequiresSecret(t *testing.T) {
-	service := newTestService(t, config.Settings{ClientID: "client-1"})
-
-	_, err := service.ExchangeOAuthCode("ABCD-1234")
-	if !IsPrerequisiteError(err) {
-		t.Fatalf("expected prerequisite error, got %v", err)
-	}
-}
-
 func TestAuthSummaryAndClearAccessToken(t *testing.T) {
 	service := newTestService(t, config.Settings{
-		ClientID:     "client-1",
-		ClientSecret: "secret-1",
-		AccessToken:  "token-1",
+		ClientID:    "client-1",
+		AccessToken: "simkl_at_token-1",
 	})
 
 	summary, err := service.AuthSummary()
@@ -166,6 +135,24 @@ func TestAuthSummaryAndClearAccessToken(t *testing.T) {
 	}
 	if summary.AccessTokenConfigured {
 		t.Fatal("expected access token to be cleared")
+	}
+}
+
+func TestAuthSummaryRejectsLegacyToken(t *testing.T) {
+	service := newTestService(t, config.Settings{
+		ClientID:    "client-1",
+		AccessToken: "0123456789abcdef",
+	})
+
+	summary, err := service.AuthSummary()
+	if err != nil {
+		t.Fatalf("AuthSummary returned error: %v", err)
+	}
+	if summary.AuthVersion != "v1" {
+		t.Fatalf("expected v1 token to be detected, got %q", summary.AuthVersion)
+	}
+	if summary.ReadyForHeadlessRun {
+		t.Fatal("expected a legacy token to require reconnecting")
 	}
 }
 
@@ -240,7 +227,6 @@ func TestExportAndImportEncryptedSettingsRoundTrip(t *testing.T) {
 	backupPath := filepath.Join(t.TempDir(), "settings-backup")
 	service := newTestService(t, config.Settings{
 		ClientID:        "simkl-client",
-		ClientSecret:    "simkl-secret",
 		AccessToken:     "simkl-token",
 		ExportDirectory: filepath.Join(t.TempDir(), "exports"),
 		LastActivities: map[string]any{
@@ -309,9 +295,6 @@ func TestExportAndImportEncryptedSettingsRoundTrip(t *testing.T) {
 	if got, want := settings.ClientID, "simkl-client"; got != want {
 		t.Fatalf("expected client ID %q, got %q", want, got)
 	}
-	if got, want := settings.ClientSecret, "simkl-secret"; got != want {
-		t.Fatalf("expected client secret %q, got %q", want, got)
-	}
 	if got, want := settings.AccessToken, "simkl-token"; got != want {
 		t.Fatalf("expected access token %q, got %q", want, got)
 	}
@@ -334,8 +317,7 @@ func TestExportAndImportEncryptedSettingsRoundTrip(t *testing.T) {
 
 func TestImportEncryptedSettingsRejectsWrongPassword(t *testing.T) {
 	service := newTestService(t, config.Settings{
-		ClientID:     "simkl-client",
-		ClientSecret: "simkl-secret",
+		ClientID: "simkl-client",
 	})
 
 	exportedPath, err := service.ExportEncryptedSettings(
@@ -376,8 +358,7 @@ func TestRunExportDoesNotPersistOutputOverrideAndUpdatesActivities(t *testing.T)
 	store := config.NewStoreAtPath(filepath.Join(t.TempDir(), "settings.json"))
 	settings := config.Settings{
 		ClientID:        "client-1",
-		ClientSecret:    "secret-1",
-		AccessToken:     "token-1",
+		AccessToken:     "simkl_at_token-1",
 		ExportDirectory: persistedDir,
 	}
 	if err := store.Save(settings); err != nil {
@@ -426,7 +407,7 @@ func TestRunExportUsesGoogleDriveRunSubfolder(t *testing.T) {
 	store := config.NewStoreAtPath(filepath.Join(t.TempDir(), "settings.json"))
 	if err := store.Save(config.Settings{
 		ClientID:    "client-1",
-		AccessToken: "token-1",
+		AccessToken: "simkl_at_token-1",
 		Backup: config.BackupSettings{
 			StorageKind: config.BackupStorageGDrive,
 			GoogleDrive: config.GoogleDriveSettings{
@@ -531,7 +512,7 @@ func TestSaveSchedulePersistsSettingsAndSyncsScheduler(t *testing.T) {
 	store := config.NewStoreAtPath(filepath.Join(t.TempDir(), "settings.json"))
 	if err := store.Save(config.Settings{
 		ClientID:    "client-1",
-		AccessToken: "token-1",
+		AccessToken: "simkl_at_token-1",
 	}); err != nil {
 		t.Fatalf("failed to save settings: %v", err)
 	}
@@ -601,7 +582,7 @@ func TestSaveScheduleDisableRemovesScheduledTask(t *testing.T) {
 	store := config.NewStoreAtPath(filepath.Join(t.TempDir(), "settings.json"))
 	if err := store.Save(config.Settings{
 		ClientID:    "client-1",
-		AccessToken: "token-1",
+		AccessToken: "simkl_at_token-1",
 		Schedule: config.ScheduleSettings{
 			Enabled:   true,
 			Frequency: "daily",

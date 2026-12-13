@@ -48,6 +48,10 @@
     episodeWatchedAt: false,
     includeMemos: false,
     includeNextWatchInfo: false,
+    includeAllEpisodes: "yes",
+    episodeRuntime: true,
+    episodeTvdbId: true,
+    allowRewatch: false,
     outputFormat: "csv",
     fieldMode: "compact",
     grouping: "separate-files",
@@ -123,6 +127,10 @@
       episodeWatchedAt: request.episodeWatchedAt,
       includeMemos: request.includeMemos,
       includeNextWatchInfo: request.includeNextWatchInfo,
+      includeAllEpisodes: request.includeAllEpisodes,
+      episodeRuntime: request.episodeRuntime,
+      episodeTvdbId: request.episodeTvdbId,
+      allowRewatch: request.allowRewatch,
       outputFormat: request.outputFormat,
       fieldMode: request.fieldMode,
       grouping: request.grouping,
@@ -417,7 +425,29 @@
             <input bind:checked={request.includeNextWatchInfo} type="checkbox" />
             <span>Include next-watch info</span>
           </label>
+          <label class="option-check">
+            <input bind:checked={request.episodeRuntime} type="checkbox" />
+            <span>Include episode runtime</span>
+          </label>
+          <label class="option-check">
+            <input bind:checked={request.episodeTvdbId} type="checkbox" />
+            <span>Include episode TVDB IDs</span>
+          </label>
+          <label class="option-check">
+            <input bind:checked={request.allowRewatch} type="checkbox" />
+            <span>Include rewatched plays</span>
+          </label>
         </div>
+
+        <label class="field">
+          <span>Episode history</span>
+          <select bind:value={request.includeAllEpisodes}>
+            <option value="yes">
+              All episodes (needed for completed and dropped)
+            </option>
+            <option value="original">Original episode payload only</option>
+          </select>
+        </label>
       </fieldset>
 
       <div class="pane-toolbar">

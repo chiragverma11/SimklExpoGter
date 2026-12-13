@@ -47,8 +47,33 @@ func TestRunUsesModeAndContentAliases(t *testing.T) {
 	if !service.lastRequest.IncludeEpisodeFiles || !service.lastRequest.IncludeMemos || !service.lastRequest.IncludeNextWatchInfo || !service.lastRequest.EpisodeWatchedAt {
 		t.Fatal("expected backup-oriented defaults to be enabled")
 	}
+	if service.lastRequest.IncludeAllEpisodes != "yes" {
+		t.Fatalf("expected include_all_episodes=yes by default, got %q", service.lastRequest.IncludeAllEpisodes)
+	}
+	if service.lastRequest.AllowRewatch {
+		t.Fatal("expected allow_rewatch to default to false")
+	}
 	if service.lastRequest.UseActivityCheck {
 		t.Fatal("expected activity check to default to false")
+	}
+}
+
+func TestRunSupportsRewatchAndEpisodeHistoryFlags(t *testing.T) {
+	service := &stubService{
+		runResult: exporter.Result{ItemCounts: map[string]int{"all": 0}},
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	code := Run([]string{"run", "--allow-rewatch", "--include-all-episodes", "original"}, &stdout, &stderr, service)
+	if code != ExitSuccess {
+		t.Fatalf("expected success, got %d (%s)", code, stderr.String())
+	}
+	if !service.lastRequest.AllowRewatch {
+		t.Fatal("expected allow_rewatch to be forwarded")
+	}
+	if service.lastRequest.IncludeAllEpisodes != "original" {
+		t.Fatalf("expected include_all_episodes=original, got %q", service.lastRequest.IncludeAllEpisodes)
 	}
 }
 
@@ -74,21 +99,18 @@ func TestRunRejectsUnsupportedContentValue(t *testing.T) {
 	}
 }
 
-func TestConfigSetSupportsSecretAlias(t *testing.T) {
+func TestConfigSetStoresClientID(t *testing.T) {
 	service := &stubService{}
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	code := Run([]string{"config", "set", "--client-id", "client-1", "--secret", "secret-1"}, &stdout, &stderr, service)
+	code := Run([]string{"config", "set", "--client-id", "client-1"}, &stdout, &stderr, service)
 	if code != ExitSuccess {
 		t.Fatalf("expected success, got %d (%s)", code, stderr.String())
 	}
 
-	if !service.savedInput.SetClientID || !service.savedInput.SetClientSecret {
-		t.Fatalf("expected client ID and secret to be marked as set: %+v", service.savedInput)
-	}
-	if service.savedInput.ClientSecret != "secret-1" {
-		t.Fatalf("expected secret alias to populate client secret, got %q", service.savedInput.ClientSecret)
+	if !service.savedInput.SetClientID || service.savedInput.ClientID != "client-1" {
+		t.Fatalf("expected client ID to be saved: %+v", service.savedInput)
 	}
 }
 
@@ -152,10 +174,12 @@ func (s *stubService) SaveSettings(input appsvc.SaveSettingsInput) (appsvc.SaveS
 
 func (s *stubService) RequestDeviceCode() (simkl.DeviceCodeResponse, error) {
 	return simkl.DeviceCodeResponse{
-		UserCode:        "ABCDE",
-		VerificationURL: "https://simkl.com/pin/",
-		ExpiresIn:       1,
-		Interval:        1,
+		DeviceCode:              "device-1",
+		UserCode:                "ABCDE",
+		VerificationURL:         "https://simkl.com/pin",
+		VerificationURLComplete: "https://simkl.com/pin?user_code=ABCDE",
+		ExpiresIn:               1,
+		Interval:                1,
 	}, nil
 }
 
@@ -166,15 +190,7 @@ func (s *stubService) PollDeviceCode(string) (simkl.DeviceCodeStatusResponse, er
 	}, nil
 }
 
-func (s *stubService) SaveAccessToken(string) (config.Settings, error) {
-	return config.Settings{}, nil
-}
-
-func (s *stubService) StandardAuthURL() (string, error) {
-	return "https://simkl.com/oauth/authorize", nil
-}
-
-func (s *stubService) ExchangeOAuthCode(string) (config.Settings, error) {
+func (s *stubService) SaveAccessToken(string, string, string, int) (config.Settings, error) {
 	return config.Settings{}, nil
 }
 

@@ -26,12 +26,12 @@ Controls:
 - `Ctrl+C` exits immediately from your shell.
 - The UI is deliberately line-oriented, so it works cleanly in SSH, tmux and minimal TTYs.
 
-The TUI supports status, settings, Simkl PIN login, token clearing, easy export, schedule status and recurring backup configuration.
+The TUI supports status, settings, Simkl AUTH V2 device login, token clearing, easy export, schedule status and recurring backup configuration.
 
 
 ## Authentication
 
-The TUI uses Simkl PIN login. It prints `https://simkl.com/pin/` plus a short code, then polls until approval. This is intentional: Simkl browser OAuth requires an exact registered `redirect_uri`, while PIN login is designed for CLIs and other limited-input devices.
+The TUI uses the Simkl AUTH V2 device flow. It prints the verification URL plus a short code, then polls until approval. This is the supported flow for CLIs and other limited-input devices and needs only a public client ID.
 
 
 ## Full-screen terminal workspace

@@ -2,7 +2,8 @@
 setlocal enabledelayedexpansion
 set APP_NAME=SimklExpoGter
 set VERSION=%VERSION%
-if "%VERSION%"=="" set VERSION=0.1.0
+if "%VERSION%"=="" set VERSION=0.1.2
+set APP_LDFLAGS=-s -w -X SimklExpoGter/internal/simkl.AppVersion=%VERSION%
 set DIST_DIR=%~dp0dist
 
 if "%~1"=="" goto help
@@ -52,7 +53,7 @@ exit /b 0
 :windows
 call "%~f0" frontend || exit /b 1
 call :resolve_wails || exit /b 1
-!WAILS_BIN! build -clean -platform windows/amd64 || exit /b 1
+!WAILS_BIN! build -clean -platform windows/amd64 -ldflags "%APP_LDFLAGS%" || exit /b 1
 if not exist "%DIST_DIR%\windows" mkdir "%DIST_DIR%\windows"
 copy /Y "%~dp0build\bin\%APP_NAME%.exe" "%DIST_DIR%\windows\%APP_NAME%.exe" >nul
 exit /b 0
@@ -64,7 +65,7 @@ if not exist "%DIST_DIR%\windows" mkdir "%DIST_DIR%\windows"
 set CGO_ENABLED=0
 set GOOS=windows
 set GOARCH=amd64
-go build -tags cli -trimpath -ldflags "-s -w" -o "%DIST_DIR%\windows\%APP_NAME%-cli.exe" ./ || exit /b 1
+go build -tags cli -trimpath -ldflags "%APP_LDFLAGS%" -o "%DIST_DIR%\windows\%APP_NAME%-cli.exe" ./ || exit /b 1
 exit /b 0
 
 :release_windows

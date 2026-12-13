@@ -22,8 +22,8 @@ The project is intentionally cross-platform. Do not reintroduce Windows-only ass
 - Keep TUI dependency-free unless there is a strong reason to change that.
 - Keep Linux scheduling based on systemd user timers.
 - Keep Windows scheduling based on Task Scheduler.
-- Keep CLI/TUI Simkl auth on PIN login by default.
-- Do not use OAuth redirect URI login for CLI/TUI unless explicitly working on registered-redirect web/GUI behavior.
+- Keep GUI/CLI/TUI Simkl auth on the AUTH V2 device flow. Only a public client ID is required.
+- Do not add Simkl AUTH V1 PIN or OAuth redirect URI login back; V1 is retired.
 - Do not commit generated local build outputs.
 - Do not commit secrets, tokens, local settings, or exported user backups.
 - Prefer small, testable service-layer changes over UI-only fixes.
@@ -73,7 +73,7 @@ systemctl --user status SimklExpoGterRecurringBackup.timer --no-pager --full
 systemctl --user list-timers '*SimklExpoGter*'
 ```
 
-For CLI/TUI auth changes, verify the PIN flow:
+For CLI/TUI auth changes, verify the AUTH V2 device flow:
 
 ```bash
 ./build/bin/SimklExpoGter auth login
@@ -87,7 +87,7 @@ For CLI/TUI auth changes, verify the PIN flow:
 - `internal/cli/cli.go` — CLI command routing
 - `internal/tui/tui.go` — dependency-free terminal UI
 - `internal/scheduler/` — OS scheduler abstraction/backends
-- `internal/simkl/client.go` — Simkl API and PIN auth client
+- `internal/simkl/client.go` — Simkl API and AUTH V2 client
 - `internal/exporter/` — export writer/flattening
 - `frontend/src/` — Svelte GUI
 - `scripts/` — bootstrap scripts
@@ -97,13 +97,16 @@ For CLI/TUI auth changes, verify the PIN flow:
 
 ## Auth model
 
-CLI/TUI should use Simkl PIN login:
+GUI/CLI/TUI all use the Simkl AUTH V2 device flow:
 
 ```bash
 SimklExpoGter auth login
 ```
 
-The browser OAuth redirect flow is only for advanced apps with a redirect URI registered in the Simkl developer dashboard. Do not make `urn:ietf:wg:oauth:2.0:oob` the default again.
+AUTH V2 needs only a public client ID (register the app as **Mobile, desktop &
+browser apps**). Access tokens live 7 days; refresh tokens live 180 days and
+slide on every refresh. Do not reintroduce AUTH V1 PIN or the
+`urn:ietf:wg:oauth:2.0:oob` redirect flow.
 
 ## Linux scheduler model
 
@@ -174,7 +177,7 @@ Tag pushes matching `v*` run `.github/workflows/release.yml`, which builds Linux
   - `internal/exporter/AGENTS.md` — export planning and writers
   - `internal/gdrive/AGENTS.md` — Google Drive auth and upload service
   - `internal/scheduler/AGENTS.md` — OS scheduler abstraction and backends
-  - `internal/simkl/AGENTS.md` — Simkl API client and PIN auth
+  - `internal/simkl/AGENTS.md` — Simkl API client and AUTH V2
   - `internal/telegram/AGENTS.md` — Telegram Bot API backup upload service
   - `internal/tui/AGENTS.md` — dependency-free terminal UI
 - `packaging/AGENTS.md` — Linux packaging assets and distro metadata

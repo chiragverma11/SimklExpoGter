@@ -6,7 +6,8 @@ cd "$ROOT_DIR"
 
 APP_NAME="${APP_NAME:-SimklExpoGter}"
 DIST_DIR="$ROOT_DIR/dist"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.1.2}"
+APP_LDFLAGS="-s -w -X SimklExpoGter/internal/simkl.AppVersion=${VERSION}"
 GOOS_HOST="$(go env GOOS 2>/dev/null || echo unknown)"
 GOARCH_HOST="$(go env GOARCH 2>/dev/null || echo unknown)"
 
@@ -131,7 +132,7 @@ webkit_suffix() {
 wails_build_args_linux() {
   local tag
   tag="$(detect_webkit_tag)"
-  local args=(build -clean -platform linux/amd64)
+  local args=(build -clean -platform linux/amd64 -ldflags "$APP_LDFLAGS")
   if [ -n "$tag" ]; then
     args+=(-tags "$tag")
   fi
@@ -163,7 +164,7 @@ build_linux_cli() {
   ensure_frontend_dist
   mkdir -p "$DIST_DIR/linux"
   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
-    go build -tags cli -trimpath -ldflags "-s -w" -o "$DIST_DIR/linux/${APP_NAME}-cli" ./
+    go build -tags cli -trimpath -ldflags "$APP_LDFLAGS" -o "$DIST_DIR/linux/${APP_NAME}-cli" ./
   chmod +x "$DIST_DIR/linux/${APP_NAME}-cli"
 }
 
@@ -174,7 +175,7 @@ build_windows_gui() {
 
   # Wails v2 Windows builds are Go/WebView2 based and can be targeted from
   # non-Windows hosts. The produced .exe still must be tested on Windows.
-  wails_cmd build -clean -platform windows/amd64
+  wails_cmd build -clean -platform windows/amd64 -ldflags "$APP_LDFLAGS"
 
   install -Dm755 "build/bin/${APP_NAME}.exe" "$DIST_DIR/windows/${APP_NAME}.exe"
 }
@@ -184,7 +185,7 @@ build_windows_cli() {
   ensure_frontend_dist
   mkdir -p "$DIST_DIR/windows"
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-    go build -tags cli -trimpath -ldflags "-s -w" -o "$DIST_DIR/windows/${APP_NAME}-cli.exe" ./
+    go build -tags cli -trimpath -ldflags "$APP_LDFLAGS" -o "$DIST_DIR/windows/${APP_NAME}-cli.exe" ./
 }
 
 build_deb() {

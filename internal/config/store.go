@@ -15,9 +15,15 @@ const (
 )
 
 type Settings struct {
-	ClientID                 string           `json:"clientId"`
-	ClientSecret             string           `json:"clientSecret,omitempty"`
-	AccessToken              string           `json:"accessToken,omitempty"`
+	ClientID string `json:"clientId"`
+	// Simkl AUTH V2 device clients have no client secret, so older
+	// clientSecret keys are ignored when loading settings.
+	AccessToken string `json:"accessToken,omitempty"`
+	// RefreshToken, TokenExpiry and TokenScope belong to Simkl AUTH V2.
+	// Access tokens live 7 days and refresh tokens 180 days (sliding).
+	RefreshToken             string           `json:"refreshToken,omitempty"`
+	TokenExpiry              time.Time        `json:"tokenExpiry,omitempty"`
+	TokenScope               string           `json:"tokenScope,omitempty"`
 	ExportDirectory          string           `json:"exportDirectory,omitempty"`
 	Backup                   BackupSettings   `json:"backup,omitempty"`
 	LastActivities           map[string]any   `json:"lastActivities,omitempty"`
@@ -28,9 +34,9 @@ type Settings struct {
 }
 
 type BackupSettings struct {
-	StorageKind string               `json:"storageKind,omitempty"`
-	GoogleDrive GoogleDriveSettings  `json:"googleDrive,omitempty"`
-	Telegram    TelegramBotSettings  `json:"telegram,omitempty"`
+	StorageKind string              `json:"storageKind,omitempty"`
+	GoogleDrive GoogleDriveSettings `json:"googleDrive,omitempty"`
+	Telegram    TelegramBotSettings `json:"telegram,omitempty"`
 }
 
 type GoogleDriveSettings struct {
@@ -43,10 +49,10 @@ type GoogleDriveSettings struct {
 }
 
 type TelegramBotSettings struct {
-	BotToken  string `json:"botToken,omitempty"`
-	ChatID    string `json:"chatId,omitempty"`
-	ThreadID  string `json:"threadId,omitempty"`
-	Caption   string `json:"caption,omitempty"`
+	BotToken string `json:"botToken,omitempty"`
+	ChatID   string `json:"chatId,omitempty"`
+	ThreadID string `json:"threadId,omitempty"`
+	Caption  string `json:"caption,omitempty"`
 }
 
 type OAuthToken struct {

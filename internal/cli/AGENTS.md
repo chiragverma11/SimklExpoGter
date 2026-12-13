@@ -9,7 +9,7 @@ Headless command parsing and command execution.
 ## Local Contracts
 - CLI owns argument parsing, help text, and exit codes.
 - Keep command behavior aligned with `internal/appsvc` and `internal/tui`.
-- Preserve PIN login as the default auth flow for CLI and TUI use.
+- Preserve the Simkl AUTH V2 device flow as the only auth flow for CLI and TUI use.
 - Avoid GUI-only assumptions in CLI code.
 
 ## Work Guidance

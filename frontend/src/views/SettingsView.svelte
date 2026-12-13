@@ -49,11 +49,9 @@
   };
 
   let activeSection: SettingsSectionId = "destination";
-  let showClientSecret = false;
   let showGoogleDriveClientSecret = false;
   let showTelegramBotToken = false;
   let showGoogleDriveGuide = false;
-  let oauthCode = "";
   let activeBackupAction: BackupAction = null;
   let exportPassword = "";
   let exportPasswordConfirm = "";
@@ -70,15 +68,10 @@
       : state.backupStorage === "telegram"
         ? `Telegram chat ${state.telegramChatId.trim() || "not configured"}`
         : state.exportDirectory.trim() || "Choose a folder";
-  $: simklSecretLabel = state.hasClientSecret
-    ? "Secret stored"
-    : "Secret missing";
   $: googleDriveSecretLabel = state.hasGoogleDriveClientSecret
     ? "Secret stored"
     : "Secret missing";
-  $: simklSettingsDirty =
-    state.clientId.trim() !== state.savedClientId ||
-    Boolean(state.clientSecret.trim());
+  $: simklSettingsDirty = state.clientId.trim() !== state.savedClientId;
   $: localDestinationDirty =
     state.backupStorage !== state.savedBackupStorage ||
     state.exportDirectory.trim() !== state.savedExportDirectory.trim();
@@ -93,10 +86,6 @@
     state.telegramChatId.trim() !== state.savedTelegramChatId ||
     state.telegramThreadId.trim() !== state.savedTelegramThreadId ||
     state.telegramCaption.trim() !== state.savedTelegramCaption;
-  $: hasTypedClientSecret = Boolean(state.clientSecret.trim());
-  $: showClientSecretToggle = hasTypedClientSecret || state.hasClientSecret;
-  $: clientSecretInputType =
-    showClientSecret && hasTypedClientSecret ? "text" : "password";
   $: hasTypedGoogleDriveClientSecret = Boolean(
     state.googleDriveClientSecret.trim(),
   );
@@ -190,7 +179,7 @@
       label: "Simkl",
       description: "Simkl app credentials, tokens, and login flows.",
       status:
-        state.pendingAuth || state.oauthPending
+        state.pendingAuth
           ? "Approval pending"
           : state.isAuthorized
             ? "Connected"
@@ -222,14 +211,12 @@
               label: "Status",
               value: state.isAuthorized ? "Connected" : "Not connected",
             },
-            { label: "Secret", value: simklSecretLabel },
+            { label: "Auth", value: "Simkl AUTH V2" },
             {
               label: "Flow",
               value: state.pendingAuth
                 ? "Device approval in progress"
-                : state.oauthPending
-                  ? "OAuth code exchange pending"
-                  : "Ready to connect",
+                : "Ready to connect",
             },
             {
               label: "Client",
@@ -408,15 +395,6 @@
     activeBackupAction = null;
   }
 
-  function handleExchangeOAuthCode() {
-    const trimmed = oauthCode.trim();
-    if (!trimmed) {
-      return;
-    }
-
-    void appStore.submitOAuthCode(trimmed);
-    oauthCode = "";
-  }
 </script>
 
 <div class="pane-workbench settings-workbench">
@@ -1244,14 +1222,15 @@
           <section class="settings-block">
             <div class="settings-block__header">
               <div>
-                <h3 class="settings-block__title">Credentials</h3>
+                <h3 class="settings-block__title">Simkl AUTH V2 client</h3>
                 <p class="settings-block__copy">
-                  Save the Simkl app credentials used by the desktop client.
+                  Save the public AUTH V2 client ID used by the desktop client.
+                  A client secret is not used by the device flow.
                 </p>
               </div>
             </div>
 
-            <div class="pane-form-grid pane-form-grid--two">
+            <div class="pane-form-grid">
               <label class="field">
                 <span>Client ID</span>
                 <input
@@ -1261,7 +1240,10 @@
                     patchState({ clientId: textValue(event) });
                   }}
                 />
-                <small>Get both values from your Simkl app registration.</small>
+                <small>
+                  Create a "Mobile, desktop &amp; browser apps" app in Simkl and
+                  copy its client ID.
+                </small>
                 <div class="credential-links">
                   <button
                     class="credential-link"
@@ -1289,60 +1271,6 @@
                   </button>
                 </div>
               </label>
-
-              <label class="field">
-                <span>Client secret</span>
-                <div class="input-with-action">
-                  <input
-                    placeholder={state.hasClientSecret
-                      ? "Secret already stored"
-                      : "Paste your Simkl client secret"}
-                    type={clientSecretInputType}
-                    value={state.clientSecret}
-                    oninput={(event) => {
-                      patchState({ clientSecret: textValue(event) });
-                    }}
-                  />
-                  {#if showClientSecretToggle}
-                    <button
-                      aria-label={hasTypedClientSecret
-                        ? showClientSecret
-                          ? "Hide client secret"
-                          : "Show client secret"
-                        : "Stored secret cannot be revealed"}
-                      class="button secret-toggle"
-                      disabled={!hasTypedClientSecret}
-                      title={hasTypedClientSecret
-                        ? showClientSecret
-                          ? "Hide client secret"
-                          : "Show client secret"
-                        : "Stored secret cannot be revealed"}
-                      type="button"
-                      onclick={() => {
-                        showClientSecret = !showClientSecret;
-                      }}
-                    >
-                      <svg
-                        aria-hidden="true"
-                        class="secret-toggle__icon"
-                        viewBox="0 0 16 16"
-                      >
-                        <path
-                          d="M1.25 8C2.36 5.88 4.79 4 8 4C11.21 4 13.64 5.88 14.75 8C13.64 10.12 11.21 12 8 12C4.79 12 2.36 10.12 1.25 8Z"
-                        />
-                        <circle cx="8" cy="8" r="2.15" />
-                        {#if !showClientSecret}
-                          <path d="M2.2 13.2L13.8 2.8" />
-                        {/if}
-                      </svg>
-                    </button>
-                  {/if}
-                </div>
-                <small>
-                  Leave blank to keep the saved secret. Only newly typed text
-                  can be shown here.
-                </small>
-              </label>
             </div>
 
             <div class="pane-toolbar">
@@ -1364,7 +1292,8 @@
               <div>
                 <h3 class="settings-block__title">Authorization</h3>
                 <p class="settings-block__copy">
-                  Start Simkl PIN login, or clear the saved access token.
+                  Start the Simkl AUTH V2 device login, or clear the saved
+                  tokens.
                 </p>
               </div>
             </div>
@@ -1375,17 +1304,15 @@
                 <dd>{state.isAuthorized ? "Connected" : "Not connected"}</dd>
               </div>
               <div class="settings-data-list__row">
-                <dt>Secret</dt>
-                <dd>{simklSecretLabel}</dd>
+                <dt>Auth</dt>
+                <dd>Simkl AUTH V2 (device flow)</dd>
               </div>
               <div class="settings-data-list__row">
                 <dt>Flow</dt>
                 <dd>
                   {state.pendingAuth
-                    ? "PIN approval in progress"
-                    : state.oauthPending
-                      ? "Legacy OAuth code exchange pending"
-                      : "Ready to connect"}
+                    ? "Device approval in progress"
+                    : "Ready to connect"}
                 </dd>
               </div>
             </dl>
@@ -1398,16 +1325,15 @@
                   type="button"
                   onclick={() => void appStore.beginDeviceLogin()}
                 >
-                  PIN login
+                  Device login
                 </button>
               {/if}
               <button
                 class="button button--danger"
-                disabled={!state.isAuthorized}
                 type="button"
                 onclick={() => void appStore.clearToken()}
               >
-                Clear token
+                Clear tokens
               </button>
             </div>
           </section>
@@ -1416,10 +1342,10 @@
             <section class="settings-block">
               <div class="settings-block__header">
                 <div>
-                  <h3 class="settings-block__title">PIN approval</h3>
+                  <h3 class="settings-block__title">Device approval</h3>
                   <p class="settings-block__copy">
-                    Open the Simkl PIN page in the browser and enter the temporary
-                    code shown below.
+                    Open the Simkl device page in the browser and enter the
+                    temporary code shown below.
                   </p>
                 </div>
               </div>
@@ -1451,48 +1377,6 @@
             </section>
           {/if}
 
-          {#if state.oauthPending}
-            <section class="settings-block">
-              <div class="settings-block__header">
-                <div>
-                  <h3 class="settings-block__title">Legacy OAuth code exchange</h3>
-                  <p class="settings-block__copy">
-                    Only use this if your Simkl developer app has a registered
-                    redirect URI.
-                  </p>
-                </div>
-              </div>
-
-              <form
-                class="settings-inline-form"
-                onsubmit={(event) => {
-                  event.preventDefault();
-                  handleExchangeOAuthCode();
-                }}
-              >
-                <label class="field">
-                  <span>Authorization code</span>
-                  <div class="input-with-action">
-                    <input
-                      class="code-input"
-                      placeholder="Paste the returned code"
-                      value={oauthCode}
-                      oninput={(event) => {
-                        oauthCode = textValue(event);
-                      }}
-                    />
-                    <button
-                      class="button button--primary"
-                      disabled={!oauthCode.trim() || state.isSaving}
-                      type="submit"
-                    >
-                      Exchange
-                    </button>
-                  </div>
-                </label>
-              </form>
-            </section>
-          {/if}
         </div>
       {/if}
     </div>

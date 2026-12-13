@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Migrated Simkl authentication to AUTH V2 only. Login now uses the OAuth 2.0
+  device flow (`/oauth2/device`, `/oauth2/token`), stores a 7-day access token
+  plus a sliding 180-day refresh token, refreshes automatically, and revokes the
+  grant on logout.
+- Removed Simkl AUTH V1 PIN and OAuth code exchange commands (`auth exchange`,
+  `auth oauth-url`). Existing V1 tokens must be replaced by running
+  `auth login` again. CLI/TUI device login and the GUI device login now share
+  the same service flow.
+- Removed the Simkl client secret from settings; AUTH V2 device clients use only
+  the public client ID.
+- Every Simkl request now sends the required `app-name`, `app-version` and
+  `User-Agent`, with the app version injected at build time.
+- Exports request `include_all_episodes`, `episode_runtime` and
+  `episode_tvdb_id`, and fall back to a lighter episode payload or split
+  requests when Simkl returns a `max_items` error.
+- Added `--include-all-episodes` and `--allow-rewatch` CLI flags plus matching
+  Advanced Export controls in the GUI.
+- Compact CSV now includes episode title, runtime, TVDB ID and
+  `next_to_watch_info` columns.
+
+### Added
+
+- Cross-process refresh-token lock so the GUI, CLI and scheduled runner do not
+  invalidate each other's access tokens.
+- Optional `SIMKL_CLIENT_ID` build/runtime client ID override.
+
 ## [0.1.0] - First public release
 
 ### Added

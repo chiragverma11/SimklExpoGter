@@ -41,17 +41,18 @@
   const groupings: Grouping[] = ["single-file", "separate-files"];
 
   let request: AdvancedRequest = {
+    profile: "standard",
     types: [...mediaTypes],
     statuses: [...statuses],
     dateFrom: "",
     extended: "full",
-    episodeWatchedAt: false,
-    includeMemos: false,
-    includeNextWatchInfo: false,
-    includeAllEpisodes: "yes",
+    episodeWatchedAt: true,
+    includeMemos: true,
+    includeNextWatchInfo: true,
+    includeAllEpisodes: "original",
     episodeRuntime: true,
     episodeTvdbId: true,
-    allowRewatch: false,
+    allowRewatch: true,
     outputFormat: "csv",
     fieldMode: "compact",
     grouping: "separate-files",
@@ -62,28 +63,59 @@
 
   $: state = $appStore;
   $: usesRemoteStorage = state.backupStorage === "gdrive" || state.backupStorage === "telegram";
+  $: isSimklProfile = request.profile === "simkl";
+  $: effective = isSimklProfile
+    ? {
+        ...request,
+        extended: "full" as ExtendedMode,
+        outputFormat: "json" as OutputFormat,
+        fieldMode: "all" as FieldMode,
+        grouping: "single-file" as Grouping,
+        includeAllEpisodes: "original" as const,
+        episodeWatchedAt: true,
+        includeMemos: true,
+        includeNextWatchInfo: false,
+        episodeRuntime: false,
+        episodeTvdbId: false,
+        allowRewatch: true,
+        includeEpisodeFiles: false,
+      }
+    : request;
   $: summary = [
     { label: "Destination", value: state.backupDestinationLabel },
     {
+      label: "Profile",
+      value: isSimklProfile ? "Simkl-compatible" : "Standard",
+    },
+    {
       label: "Media",
-      value: request.types.length
-        ? request.types.map(readableMedia).join(", ")
+      value: effective.types.length
+        ? effective.types.map(readableMedia).join(", ")
         : "All media types",
     },
     {
       label: "Statuses",
-      value: request.statuses.length
-        ? request.statuses.map(readableStatus).join(", ")
+      value: effective.statuses.length
+        ? effective.statuses.map(readableStatus).join(", ")
         : "All statuses",
     },
-    { label: "Date from", value: request.dateFrom || "Full snapshot" },
-    { label: "Extended", value: request.extended },
-    { label: "Output", value: `${request.outputFormat} / ${request.fieldMode}` },
+    { label: "Date from", value: effective.dateFrom || "Full snapshot" },
+    { label: "Extended", value: effective.extended },
+    {
+      label: "Output",
+      value: isSimklProfile
+        ? "Official watchlists.json"
+        : `${effective.outputFormat} / ${effective.fieldMode}`,
+    },
     {
       label: "Grouping",
-      value: request.grouping === "single-file" ? "One file" : "Separate files",
+      value: isSimklProfile
+        ? "Single Simkl-compatible file"
+        : effective.grouping === "single-file"
+          ? "One file"
+          : "Separate files",
     },
-    { label: "Activity-aware", value: request.useActivityCheck ? "Yes" : "No" },
+    { label: "Activity-aware", value: effective.useActivityCheck ? "Yes" : "No" },
   ] satisfies PendingExportSummary[];
 
   function readableMedia(value: MediaType) {
@@ -120,6 +152,7 @@
 
   function buildRequest(): ExportRequest {
     return {
+      profile: request.profile,
       types: [...request.types],
       statuses: [...request.statuses],
       dateFrom: request.dateFrom,
@@ -262,8 +295,16 @@
 
       <div class="pane-form-grid pane-form-grid--two">
         <label class="field">
+          <span>Export profile</span>
+          <select bind:value={request.profile}>
+            <option value="standard">standard</option>
+            <option value="simkl">simkl (official backup shape)</option>
+          </select>
+        </label>
+
+        <label class="field">
           <span>Output format</span>
-          <select bind:value={request.outputFormat}>
+          <select bind:value={request.outputFormat} disabled={isSimklProfile}>
             {#each outputFormats as value (value)}
               <option value={value}>{value}</option>
             {/each}
@@ -272,7 +313,7 @@
 
         <label class="field">
           <span>Grouping</span>
-          <select bind:value={request.grouping}>
+          <select bind:value={request.grouping} disabled={isSimklProfile}>
             {#each groupings as value (value)}
               <option value={value}>{value}</option>
             {/each}
@@ -303,7 +344,7 @@
               </span>
             </span>
           </div>
-          <select id="advanced-extended-mode" bind:value={request.extended}>
+          <select id="advanced-extended-mode" bind:value={request.extended} disabled={isSimklProfile}>
             {#each extendedModes as value (value)}
               <option value={value}>{value}</option>
             {/each}
@@ -329,13 +370,23 @@
               </span>
             </span>
           </div>
-          <select id="advanced-field-mode" bind:value={request.fieldMode}>
+          <select id="advanced-field-mode" bind:value={request.fieldMode} disabled={isSimklProfile}>
             {#each fieldModes as value (value)}
               <option value={value}>{value}</option>
             {/each}
           </select>
         </div>
       </div>
+
+      {#if isSimklProfile}
+        <div class="notice">
+          Simkl-compatible mode writes
+          <code>{state.exportDirectory.trim() || "<export directory>"}/SimklBackup/watchlists.json</code>
+          with the official shape. Extended mode, format, grouping, field mode,
+          and optional data toggles are fixed by the profile. Filters below are
+          still honored, but a filtered file is not a full restore.
+        </div>
+      {/if}
     </section>
 
     <section class="pane-section">
@@ -400,7 +451,7 @@
         </div>
         <div class="options-grid">
           <label class="option-check">
-            <input bind:checked={request.includeEpisodeFiles} type="checkbox" />
+            <input bind:checked={request.includeEpisodeFiles} disabled={isSimklProfile} type="checkbox" />
             <span>Include episode files</span>
           </label>
           <label class="option-check">
@@ -414,36 +465,36 @@
         <legend class="fieldset__title">Optional data</legend>
         <div class="options-grid">
           <label class="option-check">
-            <input bind:checked={request.episodeWatchedAt} type="checkbox" />
+            <input bind:checked={request.episodeWatchedAt} disabled={isSimklProfile} type="checkbox" />
             <span>Include episode watched timestamps</span>
           </label>
           <label class="option-check">
-            <input bind:checked={request.includeMemos} type="checkbox" />
+            <input bind:checked={request.includeMemos} disabled={isSimklProfile} type="checkbox" />
             <span>Include memos</span>
           </label>
           <label class="option-check">
-            <input bind:checked={request.includeNextWatchInfo} type="checkbox" />
+            <input bind:checked={request.includeNextWatchInfo} disabled={isSimklProfile} type="checkbox" />
             <span>Include next-watch info</span>
           </label>
           <label class="option-check">
-            <input bind:checked={request.episodeRuntime} type="checkbox" />
+            <input bind:checked={request.episodeRuntime} disabled={isSimklProfile} type="checkbox" />
             <span>Include episode runtime</span>
           </label>
           <label class="option-check">
-            <input bind:checked={request.episodeTvdbId} type="checkbox" />
+            <input bind:checked={request.episodeTvdbId} disabled={isSimklProfile} type="checkbox" />
             <span>Include episode TVDB IDs</span>
           </label>
           <label class="option-check">
-            <input bind:checked={request.allowRewatch} type="checkbox" />
+            <input bind:checked={request.allowRewatch} disabled={isSimklProfile} type="checkbox" />
             <span>Include rewatched plays</span>
           </label>
         </div>
 
         <label class="field">
           <span>Episode history</span>
-          <select bind:value={request.includeAllEpisodes}>
+          <select bind:value={request.includeAllEpisodes} disabled={isSimklProfile}>
             <option value="yes">
-              All episodes (needed for completed and dropped)
+              All episodes (synthetic rows for completed and dropped)
             </option>
             <option value="original">Original episode payload only</option>
           </select>

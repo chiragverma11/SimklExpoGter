@@ -117,6 +117,7 @@ type ScheduleSettingsInput struct {
 	Days               []string
 	OutputFormat       string
 	FieldMode          string
+	Profile            string
 	Content            []string
 	UseActivityCheck   bool
 	MaxBackupAge       string
@@ -132,6 +133,7 @@ type ScheduleState struct {
 	Days                     []string `json:"days,omitempty"`
 	OutputFormat             string   `json:"outputFormat"`
 	FieldMode                string   `json:"fieldMode"`
+	Profile                  string   `json:"profile"`
 	Content                  []string `json:"content"`
 	UseActivityCheck         bool     `json:"useActivityCheck"`
 	MaxBackupAge             string   `json:"maxBackupAge"`
@@ -935,14 +937,6 @@ func (s *Service) RunExport(request exporter.Request) (exporter.Result, error) {
 		return exporter.Result{}, err
 	}
 
-	// Backup completeness: episode rows exist only with extended=full, and
-	// completed/dropped items need include_all_episodes. Episode runtime and
-	// TVDB IDs are cheap to request alongside them.
-	if request.Extended == "full" || request.Extended == "full_anime_seasons" {
-		request.EpisodeRuntime = true
-		request.EpisodeTvdbID = true
-	}
-
 	if useRemoteStorage {
 		request.ExportDirectory, err = os.MkdirTemp("", "simklexpogter-backup-*")
 		if err != nil {
@@ -998,6 +992,10 @@ func (s *Service) RunExport(request exporter.Request) (exporter.Result, error) {
 	result.EffectiveDateFrom = request.DateFrom
 	result.StorageKind = config.BackupStorageLocal
 	result.DestinationLabel = request.ExportDirectory
+
+	if request.Profile == exporter.ProfileSimkl && isFilteredSimklExport(request) {
+		result.Warnings = append(result.Warnings, "This Simkl-compatible export is filtered. Empty arrays mean \"not exported\", not \"empty watchlist\". Do not import it as a full restore.")
+	}
 
 	if request.UseActivityCheck && previousAll == "" && request.DateFrom == "" {
 		result.Warnings = append(result.Warnings, "No saved /sync/activities snapshot was found, so this export ran as a full snapshot.")
@@ -1073,6 +1071,55 @@ func DefaultExportDirectory() string {
 	return filepath.Join(home, "Downloads", DefaultAppName)
 }
 
+// DefaultExportRequest returns the rich standard export used by the GUI, CLI,
+// and TUI when a caller does not override individual fields.
+func DefaultExportRequest() exporter.Request {
+	return exporter.Request{
+		Profile:              exporter.ProfileStandard,
+		Extended:             "full",
+		EpisodeWatchedAt:     true,
+		IncludeMemos:         true,
+		IncludeNextWatchInfo: true,
+		IncludeAllEpisodes:   "original",
+		EpisodeRuntime:       true,
+		EpisodeTvdbID:        true,
+		AllowRewatch:         true,
+		OutputFormat:         exporter.FormatCSV,
+		FieldMode:            exporter.FieldModeAll,
+		Grouping:             exporter.GroupingSeparate,
+		IncludeEpisodeFiles:  true,
+	}
+}
+
+// applySimklProfile pins the request to the field set used by Simkl's official
+// account backup. User-selected media types, statuses, and date filters are
+// left untouched so partial exports remain possible.
+func applySimklProfile(request exporter.Request) exporter.Request {
+	request.Extended = "full"
+	request.EpisodeWatchedAt = true
+	request.IncludeMemos = true
+	request.IncludeNextWatchInfo = false
+	request.IncludeAllEpisodes = "original"
+	request.EpisodeRuntime = false
+	request.EpisodeTvdbID = false
+	request.AllowRewatch = true
+	request.OutputFormat = exporter.FormatJSON
+	request.Grouping = exporter.GroupingSingle
+	request.FieldMode = exporter.FieldModeAll
+	request.IncludeEpisodeFiles = false
+	return request
+}
+
+func isFilteredSimklExport(request exporter.Request) bool {
+	if len(request.Types) > 0 && len(request.Types) < len(simkl.AllowedTypes) {
+		return true
+	}
+	if len(request.Statuses) > 0 {
+		return true
+	}
+	return strings.TrimSpace(request.DateFrom) != ""
+}
+
 func newPrerequisiteError(message string) error {
 	return &prerequisiteError{message: message}
 }
@@ -1097,7 +1144,7 @@ func normalizeRequest(request exporter.Request, settings config.Settings, useSav
 	if err != nil {
 		return exporter.Request{}, err
 	}
-	request.IncludeAllEpisodes, err = normalizeEnum(request.IncludeAllEpisodes, []string{"yes", "original"}, "yes")
+	request.IncludeAllEpisodes, err = normalizeEnum(request.IncludeAllEpisodes, []string{"yes", "original"}, "original")
 	if err != nil {
 		return exporter.Request{}, err
 	}
@@ -1113,12 +1160,20 @@ func normalizeRequest(request exporter.Request, settings config.Settings, useSav
 	if err != nil {
 		return exporter.Request{}, err
 	}
+	request.Profile, err = normalizeEnum(request.Profile, exporter.AllowedProfiles(), exporter.ProfileStandard)
+	if err != nil {
+		return exporter.Request{}, err
+	}
 
 	request.DateFrom = strings.TrimSpace(request.DateFrom)
 	request.ExportDirectory = strings.TrimSpace(request.ExportDirectory)
 	request.FilenamePrefix = strings.TrimSpace(request.FilenamePrefix)
 	if request.FilenamePrefix == "" {
 		request.FilenamePrefix = defaultFilenamePrefix
+	}
+
+	if request.Profile == exporter.ProfileSimkl {
+		request = applySimklProfile(request)
 	}
 
 	if useSavedLocalOutput && request.ExportDirectory == "" {
@@ -1531,6 +1586,10 @@ func normalizeScheduleSettings(input ScheduleSettingsInput) (config.ScheduleSett
 	if err != nil {
 		return config.ScheduleSettings{}, err
 	}
+	profile, err := normalizeEnum(input.Profile, exporter.AllowedProfiles(), exporter.ProfileStandard)
+	if err != nil {
+		return config.ScheduleSettings{}, err
+	}
 	content, err := normalizeValues(input.Content, simkl.AllowedTypes, typeAliases)
 	if err != nil {
 		return config.ScheduleSettings{}, err
@@ -1564,6 +1623,7 @@ func normalizeScheduleSettings(input ScheduleSettingsInput) (config.ScheduleSett
 		Days:               days,
 		OutputFormat:       outputFormat,
 		FieldMode:          fieldMode,
+		Profile:            profile,
 		Content:            content,
 		UseActivityCheck:   input.UseActivityCheck,
 		MaxBackupAge:       maxBackupAge,
@@ -1598,6 +1658,7 @@ func (s *Service) buildSchedulerConfig(scheduleSettings config.ScheduleSettings)
 		"--scheduled",
 		"--format", scheduleSettings.OutputFormat,
 		"--field-mode", scheduleSettings.FieldMode,
+		"--profile", scheduleStringOrDefault(scheduleSettings.Profile, exporter.ProfileStandard),
 		"--content", strings.Join(scheduleSettings.Content, ","),
 	}
 	if scheduleSettings.UseActivityCheck {
@@ -1628,6 +1689,7 @@ func (s *Service) buildScheduleState(settings config.Settings) ScheduleState {
 		Days:                   scheduleDaysOrDefault(scheduleSettings.Days),
 		OutputFormat:           scheduleStringOrDefault(scheduleSettings.OutputFormat, exporter.FormatCSV),
 		FieldMode:              scheduleStringOrDefault(scheduleSettings.FieldMode, exporter.FieldModeAll),
+		Profile:                scheduleStringOrDefault(scheduleSettings.Profile, exporter.ProfileStandard),
 		Content:                scheduleContentOrDefault(scheduleSettings.Content),
 		UseActivityCheck:       scheduleSettings.UseActivityCheck,
 		MaxBackupAge:           scheduleMaxBackupAgeOrDefault(scheduleSettings.MaxBackupAge),

@@ -353,6 +353,7 @@ func runScheduleEnableCommand(args []string, stdout, stderr io.Writer, service S
 	var daysRaw string
 	var outputFormat string
 	var fieldMode string
+	var profile string
 	var contentRaw string
 	var activityCheck bool
 	var maxBackupAge string
@@ -363,6 +364,7 @@ func runScheduleEnableCommand(args []string, stdout, stderr io.Writer, service S
 	fs.StringVar(&daysRaw, "days", "mon", "Comma-separated weekly days: mon,tue,wed,thu,fri,sat,sun.")
 	fs.StringVar(&outputFormat, "format", exporter.FormatCSV, "Output format: csv, json, or both.")
 	fs.StringVar(&fieldMode, "field-mode", exporter.FieldModeAll, "Field density: all or compact.")
+	fs.StringVar(&profile, "profile", exporter.ProfileStandard, "Export profile: standard or simkl (official backup shape).")
 	fs.StringVar(&contentRaw, "content", "shows,movies,anime", "Comma-separated media types.")
 	fs.BoolVar(&activityCheck, "activity-check", false, "Use /sync/activities before exporting.")
 	fs.StringVar(&maxBackupAge, "max-backup-age", "24h", "Stale threshold: 12h, 24h, 3d, 1w.")
@@ -391,6 +393,7 @@ func runScheduleEnableCommand(args []string, stdout, stderr io.Writer, service S
 		Days:               splitCSV(daysRaw),
 		OutputFormat:       strings.TrimSpace(outputFormat),
 		FieldMode:          strings.TrimSpace(fieldMode),
+		Profile:            strings.TrimSpace(profile),
 		Content:            content,
 		UseActivityCheck:   activityCheck,
 		MaxBackupAge:       strings.TrimSpace(maxBackupAge),
@@ -448,6 +451,9 @@ func runExportCommand(args []string, stdout, stderr io.Writer, service Service) 
 	var episodeWatchedAt bool
 	var includeAllEpisodes string
 	var allowRewatch bool
+	var episodeRuntime bool
+	var episodeTvdbID bool
+	var profile string
 	var activityCheck bool
 	var scheduled bool
 	var maxBackupAge string
@@ -467,8 +473,11 @@ func runExportCommand(args []string, stdout, stderr io.Writer, service Service) 
 	fs.BoolVar(&memos, "memos", true, "Include memos in the export request.")
 	fs.BoolVar(&nextWatchInfo, "next-watch-info", true, "Include next-watch info in the export request.")
 	fs.BoolVar(&episodeWatchedAt, "episode-watched-at", true, "Include episode watched-at timestamps.")
-	fs.StringVar(&includeAllEpisodes, "include-all-episodes", "yes", "Episode history for completed/dropped items: yes or original.")
-	fs.BoolVar(&allowRewatch, "allow-rewatch", false, "Ask Simkl for one entry per rewatch session (PRO/VIP only).")
+	fs.StringVar(&includeAllEpisodes, "include-all-episodes", "original", "Episode history for completed/dropped items: yes or original.")
+	fs.BoolVar(&allowRewatch, "allow-rewatch", true, "Ask Simkl for one entry per rewatch session (PRO/VIP only).")
+	fs.BoolVar(&episodeRuntime, "episode-runtime", true, "Request episode runtime values (ignored by the simkl profile).")
+	fs.BoolVar(&episodeTvdbID, "episode-tvdb-id", true, "Request episode TVDB IDs (ignored by the simkl profile).")
+	fs.StringVar(&profile, "profile", exporter.ProfileStandard, "Export profile: standard or simkl (official backup shape).")
 	fs.BoolVar(&activityCheck, "activity-check", false, "Use /sync/activities before exporting.")
 	fs.BoolVar(&scheduled, "scheduled", false, "Run as a scheduled backup and skip when the last successful backup is still fresh.")
 	fs.StringVar(&maxBackupAge, "max-backup-age", "", "Override scheduled stale threshold, e.g. 12h, 24h, 3d, 1w.")
@@ -503,6 +512,7 @@ func runExportCommand(args []string, stdout, stderr io.Writer, service Service) 
 	}
 
 	request := exporter.Request{
+		Profile:              strings.TrimSpace(profile),
 		Types:                types,
 		Statuses:             statuses,
 		DateFrom:             strings.TrimSpace(dateFrom),
@@ -511,6 +521,8 @@ func runExportCommand(args []string, stdout, stderr io.Writer, service Service) 
 		IncludeMemos:         memos,
 		IncludeNextWatchInfo: nextWatchInfo,
 		IncludeAllEpisodes:   strings.TrimSpace(includeAllEpisodes),
+		EpisodeRuntime:       episodeRuntime,
+		EpisodeTvdbID:        episodeTvdbID,
 		AllowRewatch:         allowRewatch,
 		OutputFormat:         strings.TrimSpace(outputFormat),
 		FieldMode:            strings.TrimSpace(resolvedFieldMode),
@@ -682,6 +694,7 @@ func printRunHelp(w io.Writer) {
 	fmt.Fprintln(w, "  --types, --content           Comma-separated media types (anime,movie,series)")
 	fmt.Fprintln(w, "  --status                     Comma-separated statuses")
 	fmt.Fprintln(w, "  --extended                   full|full_anime_seasons|simkl_ids_only|ids_only")
+	fmt.Fprintln(w, "  --profile                    standard|simkl (default standard)")
 	fmt.Fprintln(w, "  --format                     csv|json|both (default csv)")
 	fmt.Fprintln(w, "  --grouping                   single-file|separate-files (default separate-files)")
 	fmt.Fprintln(w, "  --output                     Export directory override for this run")
@@ -691,8 +704,10 @@ func printRunHelp(w io.Writer) {
 	fmt.Fprintln(w, "  --memos                      Include memos (default true)")
 	fmt.Fprintln(w, "  --next-watch-info            Include next-watch info (default true)")
 	fmt.Fprintln(w, "  --episode-watched-at         Include episode watched-at timestamps (default true)")
-	fmt.Fprintln(w, "  --include-all-episodes       Episode history: yes|original (default yes)")
-	fmt.Fprintln(w, "  --allow-rewatch              Include rewatch entries (PRO/VIP only, default false)")
+	fmt.Fprintln(w, "  --include-all-episodes       Episode history: yes|original (default original)")
+	fmt.Fprintln(w, "  --allow-rewatch              Include rewatch entries (PRO/VIP only, default true)")
+	fmt.Fprintln(w, "  --episode-runtime            Include episode runtime (default true)")
+	fmt.Fprintln(w, "  --episode-tvdb-id            Include episode TVDB IDs (default true)")
 	fmt.Fprintln(w, "  --activity-check             Use activity check before export (default false)")
 	fmt.Fprintln(w, "  --scheduled                  Run as scheduled backup and skip if backup is fresh")
 	fmt.Fprintln(w, "  --max-backup-age             Override stale threshold: 12h, 24h, 3d, 1w")
@@ -755,6 +770,7 @@ func printScheduleEnableHelp(w io.Writer) {
 	fmt.Fprintln(w, "  --days                      Weekly days, comma-separated")
 	fmt.Fprintln(w, "  --format                    csv|json|both")
 	fmt.Fprintln(w, "  --field-mode                all|compact")
+	fmt.Fprintln(w, "  --profile                   standard|simkl")
 	fmt.Fprintln(w, "  --content                   shows,movies,anime")
 	fmt.Fprintln(w, "  --activity-check            Use /sync/activities before export")
 	fmt.Fprintln(w, "  --max-backup-age            Run only when last backup is older: 12h, 24h, 3d, 1w")

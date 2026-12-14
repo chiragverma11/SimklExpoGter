@@ -47,7 +47,7 @@ type menuItem struct {
 
 var menuItems = []menuItem{
 	{key: "1", title: "Status", description: "Config, auth, destination readiness", aliases: []string{"status"}},
-	{key: "2", title: "Settings", description: "Client ID, optional secret, export path", aliases: []string{"settings"}},
+	{key: "2", title: "Settings", description: "Client ID, export path", aliases: []string{"settings"}},
 	{key: "3", title: "Authenticate", description: "Simkl AUTH V2 device login", aliases: []string{"auth", "authenticate", "login"}},
 	{key: "4", title: "Easy export", description: "Run a full backup now", aliases: []string{"export", "backup"}},
 	{key: "5", title: "Schedule status", description: "Show system timer and stale guard state", aliases: []string{"schedule status", "timer"}},
@@ -400,7 +400,7 @@ func authenticate(service Service, reader *bufio.Reader, output io.Writer) error
 
 func runEasyExport(service Service, output io.Writer) error {
 	fmt.Fprintln(output, "Running export...")
-	result, err := service.RunExport(exporter.Request{})
+	result, err := service.RunExport(appsvc.DefaultExportRequest())
 	if err != nil {
 		return err
 	}
@@ -470,6 +470,10 @@ func configureSchedule(service Service, reader *bufio.Reader, output io.Writer) 
 	if err != nil {
 		return err
 	}
+	profile, err := promptDefault(reader, output, "Export profile (standard/simkl)", firstNonEmpty(state.Profile, exporter.ProfileStandard))
+	if err != nil {
+		return err
+	}
 	content, err := promptDefault(reader, output, "Content (shows,movies,anime)", strings.Join(state.Content, ","))
 	if err != nil {
 		return err
@@ -498,6 +502,7 @@ func configureSchedule(service Service, reader *bufio.Reader, output io.Writer) 
 		Days:               splitCSV(days),
 		OutputFormat:       format,
 		FieldMode:          fieldMode,
+		Profile:            profile,
 		Content:            splitCSV(content),
 		UseActivityCheck:   parseYes(activityValue),
 		MaxBackupAge:       maxAge,

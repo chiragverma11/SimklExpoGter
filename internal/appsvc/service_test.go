@@ -81,6 +81,87 @@ func TestNormalizeRequestSkipsDefaultLocalDirectoryForGoogleDrive(t *testing.T) 
 	}
 }
 
+func TestDefaultExportRequestUsesBackupDefaults(t *testing.T) {
+	request := DefaultExportRequest()
+
+	if request.Profile != exporter.ProfileStandard {
+		t.Fatalf("expected standard profile, got %q", request.Profile)
+	}
+	if request.IncludeAllEpisodes != "original" {
+		t.Fatalf("expected include_all_episodes=original, got %q", request.IncludeAllEpisodes)
+	}
+	if !request.AllowRewatch {
+		t.Fatal("expected allow_rewatch to default to true")
+	}
+	if !request.EpisodeRuntime || !request.EpisodeTvdbID {
+		t.Fatal("expected rich episode metadata to default to true")
+	}
+}
+
+func TestNormalizeRequestDefaultsEpisodeHistoryToOriginal(t *testing.T) {
+	request, err := normalizeRequest(exporter.Request{}, config.Settings{}, false)
+	if err != nil {
+		t.Fatalf("normalizeRequest returned error: %v", err)
+	}
+
+	if request.Profile != exporter.ProfileStandard {
+		t.Fatalf("expected standard profile, got %q", request.Profile)
+	}
+	if request.IncludeAllEpisodes != "original" {
+		t.Fatalf("expected include_all_episodes=original, got %q", request.IncludeAllEpisodes)
+	}
+}
+
+func TestNormalizeRequestAppliesSimklProfile(t *testing.T) {
+	request, err := normalizeRequest(exporter.Request{
+		Profile:              exporter.ProfileSimkl,
+		Types:                []string{"movies"},
+		AllowRewatch:         false,
+		IncludeAllEpisodes:   "yes",
+		EpisodeRuntime:       true,
+		EpisodeTvdbID:        true,
+		IncludeNextWatchInfo: true,
+		OutputFormat:         exporter.FormatCSV,
+		Grouping:             exporter.GroupingSeparate,
+		IncludeEpisodeFiles:  true,
+	}, config.Settings{}, false)
+	if err != nil {
+		t.Fatalf("normalizeRequest returned error: %v", err)
+	}
+
+	if request.Extended != "full" ||
+		!request.EpisodeWatchedAt ||
+		!request.IncludeMemos ||
+		request.IncludeNextWatchInfo ||
+		request.IncludeAllEpisodes != "original" ||
+		request.EpisodeRuntime ||
+		request.EpisodeTvdbID ||
+		!request.AllowRewatch ||
+		request.OutputFormat != exporter.FormatJSON ||
+		request.Grouping != exporter.GroupingSingle ||
+		request.IncludeEpisodeFiles {
+		t.Fatalf("unexpected simkl profile request: %+v", request)
+	}
+	if len(request.Types) != 1 || request.Types[0] != "movies" {
+		t.Fatalf("expected type filters to be preserved, got %#v", request.Types)
+	}
+}
+
+func TestIsFilteredSimklExport(t *testing.T) {
+	if isFilteredSimklExport(exporter.Request{}) {
+		t.Fatal("expected an unfiltered export")
+	}
+	if !isFilteredSimklExport(exporter.Request{Types: []string{"movies"}}) {
+		t.Fatal("expected a media filter")
+	}
+	if !isFilteredSimklExport(exporter.Request{Statuses: []string{"completed"}}) {
+		t.Fatal("expected a status filter")
+	}
+	if !isFilteredSimklExport(exporter.Request{DateFrom: "2026-01-01T00:00:00Z"}) {
+		t.Fatal("expected a date filter")
+	}
+}
+
 func TestNormalizeBackupStorageSupportsTelegramAliases(t *testing.T) {
 	for _, value := range []string{"telegram", "telegram-bot", "telegram_bot"} {
 		got, err := normalizeBackupStorage(value)
@@ -555,7 +636,7 @@ func TestSaveSchedulePersistsSettingsAndSyncsScheduler(t *testing.T) {
 	if manager.lastConfig.ExecutablePath != `C:\Apps\SimklExpoGter.exe` {
 		t.Fatalf("expected executable path to be preserved, got %q", manager.lastConfig.ExecutablePath)
 	}
-	if got, want := strings.Join(manager.lastConfig.Arguments, " "), "run --scheduled --format json --field-mode compact --content shows,anime --activity-check"; got != want {
+	if got, want := strings.Join(manager.lastConfig.Arguments, " "), "run --scheduled --format json --field-mode compact --profile standard --content shows,anime --activity-check"; got != want {
 		t.Fatalf("expected scheduler arguments %q, got %q", want, got)
 	}
 	if got, want := strings.Join(manager.lastConfig.Days, ","), "mon,wed"; got != want {

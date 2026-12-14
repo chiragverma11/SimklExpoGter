@@ -20,9 +20,13 @@ const (
 
 	GroupingSingle   = "single-file"
 	GroupingSeparate = "separate-files"
+
+	ProfileStandard = "standard"
+	ProfileSimkl    = "simkl"
 )
 
 type Request struct {
+	Profile              string   `json:"profile"`
 	Types                []string `json:"types"`
 	Statuses             []string `json:"statuses"`
 	DateFrom             string   `json:"dateFrom"`
@@ -92,6 +96,10 @@ func AllowedGroupings() []string {
 	return []string{GroupingSingle, GroupingSeparate}
 }
 
+func AllowedProfiles() []string {
+	return []string{ProfileStandard, ProfileSimkl}
+}
+
 func (s *Service) WriteSnapshot(request Request, payload map[string][]map[string]any, activities map[string]any) (Result, error) {
 	if err := os.MkdirAll(request.ExportDirectory, 0o755); err != nil {
 		return Result{}, err
@@ -117,6 +125,10 @@ func (s *Service) WriteSnapshot(request Request, payload map[string][]map[string
 		total += count
 	}
 	result.ItemCounts["all"] = total
+
+	if request.Profile == ProfileSimkl {
+		return s.writeSimklSnapshot(request, payload, result)
+	}
 
 	episodeRows := map[string][]map[string]string{}
 	if request.IncludeEpisodeFiles {
@@ -337,11 +349,125 @@ func writeCSV(path string, headers []string, rows []map[string]string) error {
 }
 
 func writeJSON(path string, value any) error {
-	data, err := json.MarshalIndent(value, "", "  ")
+	return writeJSONIndent(path, value, "  ")
+}
+
+func writeJSONIndent(path string, value any, indent string) error {
+	data, err := json.MarshalIndent(value, "", indent)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)
+}
+
+type simklDocument struct {
+	Movies []map[string]any `json:"movies"`
+	Shows  []map[string]any `json:"shows"`
+	Anime  []map[string]any `json:"anime"`
+}
+
+// writeSimklSnapshot writes the bare {movies, shows, anime} shape used by
+// Simkl's official account backup. Episode objects are reduced to the official
+// number/watched_at pair and next-watch metadata is dropped.
+func (s *Service) writeSimklSnapshot(request Request, payload map[string][]map[string]any, result Result) (Result, error) {
+	directory := filepath.Join(request.ExportDirectory, "SimklBackup")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return Result{}, err
+	}
+
+	document := simklDocument{
+		Movies: simklCompatibleItems(payload["movies"]),
+		Shows:  simklCompatibleItems(payload["shows"]),
+		Anime:  simklCompatibleItems(payload["anime"]),
+	}
+
+	path := filepath.Join(directory, "watchlists.json")
+	if err := writeJSONIndent(path, document, "    "); err != nil {
+		return Result{}, err
+	}
+
+	result.Files = append(result.Files, ExportedFile{
+		Path:        path,
+		StorageKind: "local",
+		Format:      FormatJSON,
+		MediaType:   "all",
+		Kind:        "watchlists",
+		Rows:        result.ItemCounts["all"],
+	})
+
+	return result, nil
+}
+
+func simklCompatibleItems(items []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		clone := make(map[string]any, len(item))
+		for key, value := range item {
+			clone[key] = value
+		}
+		delete(clone, "next_to_watch_info")
+
+		if seasons, ok := anySlice(clone["seasons"]); ok {
+			clone["seasons"] = simklCompatibleSeasons(seasons)
+		}
+		out = append(out, clone)
+	}
+	return out
+}
+
+func simklCompatibleSeasons(seasons []any) []any {
+	out := make([]any, 0, len(seasons))
+	for _, raw := range seasons {
+		season, ok := raw.(map[string]any)
+		if !ok {
+			out = append(out, raw)
+			continue
+		}
+		clone := make(map[string]any, len(season))
+		for key, value := range season {
+			clone[key] = value
+		}
+		if episodes, ok := anySlice(clone["episodes"]); ok {
+			clone["episodes"] = simklCompatibleEpisodes(episodes)
+		}
+		out = append(out, clone)
+	}
+	return out
+}
+
+func simklCompatibleEpisodes(episodes []any) []any {
+	out := make([]any, 0, len(episodes))
+	for _, raw := range episodes {
+		episode, ok := raw.(map[string]any)
+		if !ok {
+			out = append(out, raw)
+			continue
+		}
+		trimmed := make(map[string]any, 2)
+		if number, exists := episode["number"]; exists {
+			trimmed["number"] = number
+		}
+		if watchedAt, exists := episode["watched_at"]; exists {
+			trimmed["watched_at"] = watchedAt
+		}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func anySlice(value any) ([]any, bool) {
+	switch typed := value.(type) {
+	case []any:
+		return typed, true
+	case []map[string]any:
+		out := make([]any, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, item)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }
 
 func buildFilename(prefix, mediaType, kind, extension string, now time.Time) string {

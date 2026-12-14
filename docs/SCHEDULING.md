@@ -94,6 +94,16 @@ SimklExpoGter run --scheduled
 SimklExpoGter run --scheduled --max-backup-age 12h
 ```
 
+Run a recurring Simkl-compatible backup that writes
+`<output>/SimklBackup/watchlists.json`:
+
+```bash
+SimklExpoGter schedule enable --frequency daily --time 02:00 --profile simkl
+```
+
+The `simkl` profile forces the official backup shape, including
+`include_all_episodes=original` and `allow_rewatch=yes`.
+
 Disable the stale guard and always run whenever the OS scheduler triggers:
 
 ```bash

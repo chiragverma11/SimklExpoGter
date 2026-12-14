@@ -81,6 +81,7 @@ type SaveScheduleInput struct {
 	Days               []string `json:"days"`
 	OutputFormat       string   `json:"outputFormat"`
 	FieldMode          string   `json:"fieldMode"`
+	Profile            string   `json:"profile"`
 	Content            []string `json:"content"`
 	UseActivityCheck   bool     `json:"useActivityCheck"`
 	MaxBackupAge       string   `json:"maxBackupAge"`
@@ -96,6 +97,7 @@ type ScheduleStateView struct {
 	Days                     []string `json:"days,omitempty"`
 	OutputFormat             string   `json:"outputFormat"`
 	FieldMode                string   `json:"fieldMode"`
+	Profile                  string   `json:"profile"`
 	Content                  []string `json:"content"`
 	UseActivityCheck         bool     `json:"useActivityCheck"`
 	MaxBackupAge             string   `json:"maxBackupAge"`
@@ -223,6 +225,7 @@ func (a *App) SaveSchedule(input SaveScheduleInput) (AppState, error) {
 		Days:               input.Days,
 		OutputFormat:       input.OutputFormat,
 		FieldMode:          input.FieldMode,
+		Profile:            input.Profile,
 		Content:            input.Content,
 		UseActivityCheck:   input.UseActivityCheck,
 		MaxBackupAge:       input.MaxBackupAge,
@@ -808,6 +811,7 @@ func mapScheduleState(state appsvc.ScheduleState) ScheduleStateView {
 		Days:                     append([]string(nil), state.Days...),
 		OutputFormat:             state.OutputFormat,
 		FieldMode:                state.FieldMode,
+		Profile:                  state.Profile,
 		Content:                  append([]string(nil), state.Content...),
 		UseActivityCheck:         state.UseActivityCheck,
 		MaxBackupAge:             state.MaxBackupAge,

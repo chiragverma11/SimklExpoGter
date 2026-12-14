@@ -65,6 +65,7 @@ export interface ScheduleState {
   days: string[];
   outputFormat: OutputFormat;
   fieldMode: FieldMode;
+  profile: "standard" | "simkl";
   content: MediaType[];
   useActivityCheck: boolean;
   maxBackupAge: string;
@@ -96,6 +97,7 @@ export interface GoogleDriveAuthStatus {
 }
 
 export interface ExportRequest {
+  profile?: "standard" | "simkl";
   types: MediaType[];
   statuses: Status[];
   dateFrom: string;
@@ -158,6 +160,7 @@ export interface SaveScheduleInput {
   days: string[];
   outputFormat: OutputFormat;
   fieldMode: FieldMode;
+  profile: "standard" | "simkl";
   content: MediaType[];
   useActivityCheck: boolean;
   maxBackupAge: string;

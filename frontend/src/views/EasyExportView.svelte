@@ -5,13 +5,20 @@
 
   let selectedFormat: OutputFormat = "csv";
   let selectedGrouping: Grouping = "separate-files";
+  let selectedProfile: "standard" | "simkl" = "standard";
   let isExporting = false;
   let statusMessage = "No backup has been started yet.";
 
   $: state = $appStore;
-  $: formatLabel = selectedFormat === "csv" ? "CSV" : "JSON";
-  $: groupingLabel =
-    selectedGrouping === "single-file"
+  $: isSimklProfile = selectedProfile === "simkl";
+  $: formatLabel = isSimklProfile
+    ? "JSON (SimklBackup/watchlists.json)"
+    : selectedFormat === "csv"
+      ? "CSV"
+      : "JSON";
+  $: groupingLabel = isSimklProfile
+    ? "Single Simkl-compatible file"
+    : selectedGrouping === "single-file"
       ? "Combine into single file"
       : "Separate files";
   $: usesRemoteStorage = state.backupStorage === "gdrive" || state.backupStorage === "telegram";
@@ -27,6 +34,7 @@
 
   function buildRequest(): ExportRequest {
     return {
+      profile: selectedProfile,
       types: ["shows", "movies", "anime"],
       statuses: ["watching", "plantowatch", "hold", "completed", "dropped"],
       dateFrom: "",
@@ -34,6 +42,10 @@
       episodeWatchedAt: true,
       includeMemos: true,
       includeNextWatchInfo: true,
+      includeAllEpisodes: "original",
+      episodeRuntime: true,
+      episodeTvdbId: true,
+      allowRewatch: true,
       outputFormat: selectedFormat,
       fieldMode: "all",
       grouping: selectedGrouping,
@@ -138,8 +150,16 @@
 
       <div class="pane-form-grid pane-form-grid--two">
         <label class="field">
+          <span>Export profile</span>
+          <select bind:value={selectedProfile}>
+            <option value="standard">standard</option>
+            <option value="simkl">simkl (official backup shape)</option>
+          </select>
+        </label>
+
+        <label class="field">
           <span>File format</span>
-          <select bind:value={selectedFormat}>
+          <select bind:value={selectedFormat} disabled={isSimklProfile}>
             <option value="csv">csv</option>
             <option value="json">json</option>
           </select>
@@ -147,12 +167,20 @@
 
         <label class="field">
           <span>Grouping</span>
-          <select bind:value={selectedGrouping}>
+          <select bind:value={selectedGrouping} disabled={isSimklProfile}>
             <option value="separate-files">separate-files</option>
             <option value="single-file">single-file</option>
           </select>
         </label>
       </div>
+
+      {#if isSimklProfile}
+        <div class="notice">
+          Simkl-compatible mode writes a single bare
+          <code>{state.exportDirectory.trim() || "<export directory>"}/SimklBackup/watchlists.json</code>
+          with the official movie/show/anime shape. Format and grouping are fixed.
+        </div>
+      {/if}
     </section>
 
     <section class="pane-section">
@@ -186,6 +214,10 @@
 
       <dl class="detail-list">
         <div class="detail-list__row">
+          <dt>Profile</dt>
+          <dd>{isSimklProfile ? "Simkl-compatible" : "Standard"}</dd>
+        </div>
+        <div class="detail-list__row">
           <dt>Destination</dt>
           <dd>{state.backupDestinationLabel}</dd>
         </div>
@@ -204,8 +236,13 @@
         <div class="detail-list__row">
           <dt>Fields</dt>
           <dd>
-            All fields, memos, next watch info, watched-at timestamps, episode
-            files
+            {#if isSimklProfile}
+              Official shape: memos, rewatch rows, and episode number/watched-at
+              only
+            {:else}
+              All fields, memos, next watch info, watched-at timestamps, episode
+              files
+            {/if}
           </dd>
         </div>
       </dl>

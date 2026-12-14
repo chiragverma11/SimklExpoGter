@@ -21,6 +21,7 @@ GUI, TUI and CLI modes share the same settings file, export directory, auth toke
 - Use `all` or `compact` field modes
 - Use `single-file` or `separate-files` grouping
 - Include episode files, memos, next-watch info and watched-at timestamps
+- Write a Simkl-compatible `SimklBackup/watchlists.json` with `--profile simkl`
 - Use activity-aware incremental exports through `/sync/activities`
 - Upload generated backups to Google Drive or Telegram through a bot
 - Configure recurring daily or weekly backups
@@ -34,6 +35,7 @@ GUI, TUI and CLI modes share the same settings file, export directory, auth toke
 - Output formats: `csv`, `json`, `both`
 - Field modes: `all`, `compact`
 - Grouping: `single-file`, `separate-files`
+- Profiles: `standard`, `simkl`
 
 ## Requirements
 
@@ -406,6 +408,7 @@ Supported `run` flags:
 - accepted media aliases: `movie|movies`, `series|show|shows`, `anime`
 - `--status`: comma-separated statuses
 - `--extended`: `full|full_anime_seasons|simkl_ids_only|ids_only`
+- `--profile`: `standard|simkl`, default `standard`
 - `--format`: `csv|json|both`, default `csv`
 - `--grouping`: `single-file|separate-files`, default `separate-files`
 - `--output`: export directory override for this run only
@@ -415,9 +418,53 @@ Supported `run` flags:
 - `--memos`: default `true`
 - `--next-watch-info`: default `true`
 - `--episode-watched-at`: default `true`
-- `--include-all-episodes`: `yes|original`, default `yes`
-- `--allow-rewatch`: include rewatch entries, default `false` (PRO/VIP only)
+- `--include-all-episodes`: `yes|original`, default `original`
+- `--allow-rewatch`: include rewatch entries, default `true` (PRO/VIP only)
+- `--episode-runtime`: default `true`
+- `--episode-tvdb-id`: default `true`
 - `--activity-check`: default `false`
+
+`original` keeps the episode dates Simkl actually recorded for completed and
+dropped items. `yes` pads missing rows up to `watched_episodes_count` using the
+item's `last_watched_at`, which produces approximate timestamps.
+
+### Simkl-compatible backup
+
+Use the `simkl` profile to write a file in the same shape as Simkl's official
+account backup:
+
+```bash
+SimklExpoGter run --profile simkl --output ~/Downloads/SimklExpoGter
+```
+
+This writes:
+
+```text
+<output>/SimklBackup/watchlists.json
+```
+
+The file contains only the bare top-level shape:
+
+```json
+{ "movies": [], "shows": [], "anime": [] }
+```
+
+The profile forces:
+
+- `extended=full`
+- `include_all_episodes=original`
+- `allow_rewatch=yes`
+- `episode_watched_at=yes`
+- `memos=yes`
+- JSON only, single file
+- Episode objects with only `number` and `watched_at`
+- No `next_to_watch_info`, episode runtime, or episode TVDB IDs
+
+Type, status, and date filters are still honored. A filtered compatible export
+is not a full restore, so the app emits a warning when one is written.
+
+The `standard` profile keeps the richer wrapped export: metadata envelope,
+episode files, runtime, TVDB IDs, and next-watch info.
 
 Exit codes:
 

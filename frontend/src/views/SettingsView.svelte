@@ -200,7 +200,7 @@
           { label: "Days", value: scheduleDaysLabel },
           {
             label: "Output",
-            value: `${state.scheduleOutputFormat.toUpperCase()} / ${state.scheduleFieldMode}`,
+            value: `${state.scheduleProfile === "simkl" ? "Simkl" : state.scheduleOutputFormat.toUpperCase()} / ${state.scheduleFieldMode}`,
             mono: true,
           },
           { label: "Content", value: scheduleContentLabel },
@@ -1039,6 +1039,22 @@
             </div>
 
             <div class="pane-form-grid pane-form-grid--two">
+              <label class="field">
+                <span>Export profile</span>
+                <select
+                  disabled={!state.scheduleSupported || state.isSaving}
+                  value={state.scheduleProfile}
+                  onchange={(event) => {
+                    patchState({
+                      scheduleProfile: selectValue(event) as "standard" | "simkl",
+                    });
+                  }}
+                >
+                  <option value="standard">standard</option>
+                  <option value="simkl">simkl</option>
+                </select>
+              </label>
+
               <label class="field">
                 <span>Output format</span>
                 <select

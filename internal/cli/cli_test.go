@@ -47,11 +47,17 @@ func TestRunUsesModeAndContentAliases(t *testing.T) {
 	if !service.lastRequest.IncludeEpisodeFiles || !service.lastRequest.IncludeMemos || !service.lastRequest.IncludeNextWatchInfo || !service.lastRequest.EpisodeWatchedAt {
 		t.Fatal("expected backup-oriented defaults to be enabled")
 	}
-	if service.lastRequest.IncludeAllEpisodes != "yes" {
-		t.Fatalf("expected include_all_episodes=yes by default, got %q", service.lastRequest.IncludeAllEpisodes)
+	if service.lastRequest.IncludeAllEpisodes != "original" {
+		t.Fatalf("expected include_all_episodes=original by default, got %q", service.lastRequest.IncludeAllEpisodes)
 	}
-	if service.lastRequest.AllowRewatch {
-		t.Fatal("expected allow_rewatch to default to false")
+	if !service.lastRequest.AllowRewatch {
+		t.Fatal("expected allow_rewatch to default to true")
+	}
+	if !service.lastRequest.EpisodeRuntime || !service.lastRequest.EpisodeTvdbID {
+		t.Fatal("expected standard episode metadata to default to true")
+	}
+	if service.lastRequest.Profile != exporter.ProfileStandard {
+		t.Fatalf("expected standard profile by default, got %q", service.lastRequest.Profile)
 	}
 	if service.lastRequest.UseActivityCheck {
 		t.Fatal("expected activity check to default to false")
@@ -65,15 +71,31 @@ func TestRunSupportsRewatchAndEpisodeHistoryFlags(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	code := Run([]string{"run", "--allow-rewatch", "--include-all-episodes", "original"}, &stdout, &stderr, service)
+	code := Run([]string{"run", "--allow-rewatch=false", "--include-all-episodes", "yes"}, &stdout, &stderr, service)
 	if code != ExitSuccess {
 		t.Fatalf("expected success, got %d (%s)", code, stderr.String())
 	}
-	if !service.lastRequest.AllowRewatch {
-		t.Fatal("expected allow_rewatch to be forwarded")
+	if service.lastRequest.AllowRewatch {
+		t.Fatal("expected allow-rewatch=false to be forwarded")
 	}
-	if service.lastRequest.IncludeAllEpisodes != "original" {
-		t.Fatalf("expected include_all_episodes=original, got %q", service.lastRequest.IncludeAllEpisodes)
+	if service.lastRequest.IncludeAllEpisodes != "yes" {
+		t.Fatalf("expected include_all_episodes=yes, got %q", service.lastRequest.IncludeAllEpisodes)
+	}
+}
+
+func TestRunSupportsSimklProfile(t *testing.T) {
+	service := &stubService{
+		runResult: exporter.Result{ItemCounts: map[string]int{"all": 0}},
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	code := Run([]string{"run", "--profile", "simkl"}, &stdout, &stderr, service)
+	if code != ExitSuccess {
+		t.Fatalf("expected success, got %d (%s)", code, stderr.String())
+	}
+	if service.lastRequest.Profile != exporter.ProfileSimkl {
+		t.Fatalf("expected simkl profile, got %q", service.lastRequest.Profile)
 	}
 }
 

@@ -73,6 +73,8 @@ export interface AppStoreState {
   savedScheduleOutputFormat: OutputFormat;
   scheduleFieldMode: "compact" | "all";
   savedScheduleFieldMode: "compact" | "all";
+  scheduleProfile: "standard" | "simkl";
+  savedScheduleProfile: "standard" | "simkl";
   scheduleContent: Array<"shows" | "movies" | "anime">;
   savedScheduleContent: Array<"shows" | "movies" | "anime">;
   scheduleUseActivityCheck: boolean;
@@ -142,6 +144,8 @@ const initialState: AppStoreState = {
   savedScheduleOutputFormat: "csv",
   scheduleFieldMode: "all",
   savedScheduleFieldMode: "all",
+  scheduleProfile: "standard",
+  savedScheduleProfile: "standard",
   scheduleContent: ["shows", "movies", "anime"],
   savedScheduleContent: ["shows", "movies", "anime"],
   scheduleUseActivityCheck: false,
@@ -201,6 +205,7 @@ function defaultScheduleState(): ScheduleState {
     days: ["mon"],
     outputFormat: "csv",
     fieldMode: "all",
+    profile: "standard",
     content: ["shows", "movies", "anime"],
     useActivityCheck: false,
     maxBackupAge: "24h",
@@ -295,6 +300,8 @@ function mapScheduleState(state?: ScheduleState): Partial<AppStoreState> {
     savedScheduleOutputFormat: next.outputFormat ?? "csv",
     scheduleFieldMode: next.fieldMode ?? "all",
     savedScheduleFieldMode: next.fieldMode ?? "all",
+    scheduleProfile: next.profile ?? "standard",
+    savedScheduleProfile: next.profile ?? "standard",
     scheduleContent: [...(next.content ?? ["shows", "movies", "anime"])],
     savedScheduleContent: [...(next.content ?? ["shows", "movies", "anime"])],
     scheduleUseActivityCheck: Boolean(next.useActivityCheck),
@@ -570,6 +577,7 @@ function createAppStore() {
         days: [...current.scheduleDays],
         outputFormat: current.scheduleOutputFormat,
         fieldMode: current.scheduleFieldMode,
+        profile: current.scheduleProfile,
         content: [...current.scheduleContent],
         useActivityCheck: current.scheduleUseActivityCheck,
         maxBackupAge: current.scheduleMaxBackupAge.trim() || "24h",

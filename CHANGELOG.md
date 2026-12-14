@@ -23,10 +23,21 @@ All notable changes to this project will be documented in this file.
   requests when Simkl returns a `max_items` error.
 - Added `--include-all-episodes` and `--allow-rewatch` CLI flags plus matching
   Advanced Export controls in the GUI.
+- Defaults now favor faithful backups: `include_all_episodes=original` (real
+  episode dates only) and `allow_rewatch=true` (matching Simkl's official
+  backup).
 - Compact CSV now includes episode title, runtime, TVDB ID and
   `next_to_watch_info` columns.
 
 ### Added
+
+- `--profile simkl` (CLI, GUI, TUI, scheduler) writes an official-style
+  `SimklBackup/watchlists.json` with the bare `{movies, shows, anime}` shape,
+  minimal episode objects, and no next-watch/episode metadata.
+- `--episode-runtime` and `--episode-tvdb-id` CLI flags so standard-profile
+  episode metadata can be controlled explicitly.
+- Filtered Simkl-compatible exports emit a warning because missing arrays mean
+  "not exported", not "empty watchlist".
 
 - Cross-process refresh-token lock so the GUI, CLI and scheduled runner do not
   invalidate each other's access tokens.

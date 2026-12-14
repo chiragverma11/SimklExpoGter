@@ -69,6 +69,7 @@ type ScheduleSettings struct {
 	Days               []string `json:"days,omitempty"`
 	OutputFormat       string   `json:"outputFormat,omitempty"`
 	FieldMode          string   `json:"fieldMode,omitempty"`
+	Profile            string   `json:"profile,omitempty"`
 	Content            []string `json:"content,omitempty"`
 	UseActivityCheck   bool     `json:"useActivityCheck,omitempty"`
 	MaxBackupAge       string   `json:"maxBackupAge,omitempty"`

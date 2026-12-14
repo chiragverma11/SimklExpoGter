@@ -6,6 +6,9 @@ Repository instructions for AI coding agents and human maintainers.
 
 SimklExpoGter is a Go/Wails/Svelte desktop + CLI + TUI app for exporting and backing up Simkl data.
 
+Read `CONTEXT.md` before planning changes. It records the locked decisions,
+release baseline, environment quirks, export-profile design, and roadmap.
+
 Supported modes:
 
 - Wails desktop GUI
